@@ -137,6 +137,17 @@ export function denormalizeStrokesToCanvas(
   );
 }
 
+function isFlatPressureStroke(points: StrokePoint[]): boolean {
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const pt of points) {
+    const p = pt[2];
+    if (p < minP) minP = p;
+    if (p > maxP) maxP = p;
+  }
+  return maxP - minP < 0.05;
+}
+
 export function renderStrokeOutline(
   points: StrokePoint[],
   size: number,
@@ -148,25 +159,36 @@ export function renderStrokeOutline(
 
   if (points.length === 1) {
     const [x, y, p] = points[0];
+    const dotPressure = config.thinning === 0 || !config.simulatePressure ? 0.5 : p;
     const dotStroke: StrokePoint[] = [
-      [x, y, p],
-      [x + 0.01, y + 0.01, p],
+      [x, y, dotPressure],
+      [x + 0.01, y + 0.01, dotPressure],
     ];
     return getStroke(dotStroke, {
       size: safeSize,
       thinning: config.thinning,
       smoothing: config.smoothing,
       streamline: config.streamline,
-      simulatePressure: true,
+      simulatePressure: config.simulatePressure,
+      last: true,
     });
   }
 
-  return getStroke(points, {
+  const shouldNormalizePressure =
+    config.thinning === 0 ||
+    (!config.simulatePressure && isFlatPressureStroke(points));
+
+  const strokeInput: StrokePoint[] = shouldNormalizePressure
+    ? points.map(([x, y]) => [x, y, 0.5])
+    : points;
+
+  return getStroke(strokeInput, {
     size: safeSize,
     thinning: config.thinning,
     smoothing: config.smoothing,
     streamline: config.streamline,
     simulatePressure: config.simulatePressure,
+    last: true,
     start: {
       taper: config.startTaper > 0 ? Math.max(0.25, safeSize * config.startTaper) : 0,
       cap: true,
@@ -178,8 +200,8 @@ export function renderStrokeOutline(
   });
 }
 
-export const MIN_OUTLINE_POINT_DISTANCE = 0.35;
-export const COLLINEAR_TOLERANCE = 0.09;
+export const MIN_OUTLINE_POINT_DISTANCE = 0.2;
+export const COLLINEAR_TOLERANCE = 0.045;
 
 function fmt(n: number): string {
   if (!Number.isFinite(n)) return '0';
@@ -215,14 +237,18 @@ function pointToSegmentDistSq(
 /**
  * Removes consecutive outline points closer than minDist units and lightly
  * prunes near-collinear interior points while preserving start, end, and
- * overall curve fidelity.
+ * tight loop curve fidelity.
  */
-function decimateOutlinePoints(outline: number[][], minDist = MIN_OUTLINE_POINT_DISTANCE): number[][] {
+function decimateOutlinePoints(
+  outline: number[][],
+  minDist = MIN_OUTLINE_POINT_DISTANCE,
+  collinearTol = COLLINEAR_TOLERANCE
+): number[][] {
   const len = outline.length;
   if (len <= 4) return outline;
 
   const minDistSq = minDist * minDist;
-  const tolSq = COLLINEAR_TOLERANCE * COLLINEAR_TOLERANCE;
+  const tolSq = collinearTol * collinearTol;
   const spaced: number[][] = [outline[0]];
   let prev = outline[0];
 
@@ -269,10 +295,19 @@ function decimateOutlinePoints(outline: number[][], minDist = MIN_OUTLINE_POINT_
  * (no chained Q shorthand) so both Canvas Path2D and pdf-lib drawSvgPath
  * parse the outline identically.
  */
-export function getSvgPathFromStroke(outline: number[][]): string {
+export function getSvgPathFromStroke(outline: number[][], strokeWidth?: number): string {
   if (outline.length < 3) return '';
 
-  const simplified = decimateOutlinePoints(outline, MIN_OUTLINE_POINT_DISTANCE);
+  const adaptiveMinDist =
+    typeof strokeWidth === 'number' && Number.isFinite(strokeWidth) && strokeWidth > 0
+      ? Math.max(0.05, Math.min(0.22, strokeWidth * 0.18))
+      : MIN_OUTLINE_POINT_DISTANCE;
+  const adaptiveCollinearTol =
+    typeof strokeWidth === 'number' && Number.isFinite(strokeWidth) && strokeWidth > 0
+      ? Math.max(0.015, Math.min(COLLINEAR_TOLERANCE, strokeWidth * 0.04))
+      : COLLINEAR_TOLERANCE;
+
+  const simplified = decimateOutlinePoints(outline, adaptiveMinDist, adaptiveCollinearTol);
   const len = simplified.length;
   if (len < 3) return '';
 

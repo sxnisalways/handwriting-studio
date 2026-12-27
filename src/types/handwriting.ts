@@ -71,7 +71,7 @@ export const PEN_PRESETS: PenPresetConfig[] = [
     labelTh: 'ปากกาลูกลื่น',
     labelEn: 'Ball Pen',
     simulatePressure: false,
-    thinning: 0.05,
+    thinning: 0,
     smoothing: 0.5,
     streamline: 0.45,
     startTaper: 0,

@@ -380,7 +380,7 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#1F2430]">
-                ความคืบหน้าชุดหลักภาษาไทย (Core Thai 84 ตัว)
+                ความคืบหน้าชุดหลักภาษาไทย (Core Thai {CORE_THAI_CHARS.length} ตัว)
                 {isDemo && (
                   <span className="ml-2 rounded-lg bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
                     Demo
