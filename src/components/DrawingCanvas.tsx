@@ -16,6 +16,7 @@ interface DrawingCanvasProps {
   onCanvasHeightChange?: (heightPx: number) => void;
   palmRejection: boolean;
   inkColor?: string;
+  readOnly?: boolean;
 }
 
 export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
@@ -25,6 +26,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
   onCanvasHeightChange,
   palmRejection,
   inkColor = '#1A3C8B',
+  readOnly = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -159,6 +161,9 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (readOnly) {
+      return;
+    }
     if (palmRejection && e.pointerType !== 'pen') {
       return;
     }
@@ -174,7 +179,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (activePointerIdRef.current !== e.pointerId) return;
+    if (readOnly || activePointerIdRef.current !== e.pointerId) return;
     if (palmRejection && e.pointerType !== 'pen') return;
     e.preventDefault();
 
@@ -195,7 +200,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
     activePointerIdRef.current = null;
     const completed = activeStrokeRef.current;
     activeStrokeRef.current = [];
-    if (completed.length > 0) {
+    if (completed.length > 0 && !readOnly) {
       onStrokesChange([...strokes, completed]);
     } else {
       redraw();
@@ -205,19 +210,28 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
   return (
     <div
       ref={containerRef}
-      className="w-full overflow-hidden rounded-2xl border-2 border-[#D8D0C0] bg-[#FBF8F1] shadow-inner"
+      className={`relative w-full overflow-hidden rounded-2xl border-2 bg-[#FBF8F1] shadow-inner ${
+        readOnly ? 'border-amber-300/80' : 'border-[#D8D0C0]'
+      }`}
     >
       <canvas
         ref={canvasRef}
         data-testid="drawing-canvas"
-        aria-label={`Drawing canvas for character ${char}`}
-        className="block w-full cursor-crosshair select-none touch-none"
+        aria-label={`Drawing canvas for character ${char}${readOnly ? ' (read-only demo)' : ''}`}
+        className={`block w-full select-none touch-none ${
+          readOnly ? 'cursor-default opacity-90' : 'cursor-crosshair'
+        }`}
         style={{ touchAction: 'none' }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishStroke}
         onPointerCancel={finishStroke}
       />
+      {readOnly && (
+        <span className="pointer-events-none absolute right-2.5 top-2.5 rounded-lg border border-amber-300 bg-amber-50/95 px-2 py-0.5 text-[11px] font-semibold text-amber-900 shadow-xs">
+          อ่านอย่างเดียว (Demo)
+        </span>
+      )}
     </div>
   );
 };

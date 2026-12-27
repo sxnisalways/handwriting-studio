@@ -3,6 +3,7 @@ import type {
   GlyphVariation,
   HandwritingProfile,
   HumanizerSettings,
+  OverlayBox,
   PaperTemplate,
   StrokePoint,
   WriterSettings,
@@ -492,3 +493,191 @@ export function layoutDocument(
     paperLineSpacingPt,
   };
 }
+
+export interface OverlayBoxLayoutResult {
+  glyphs: RenderedGlyphPlacement[];
+  lineCount: number;
+  overflowed: boolean;
+  missingChars: string[];
+}
+
+export const OVERLAY_BOX_PADDING_X_PT = 6;
+export const OVERLAY_BOX_PADDING_TOP_PT = 4;
+export const OVERLAY_BOX_PADDING_BOTTOM_PT = 4;
+
+/**
+ * Lays out text inside a PDF OverlayBox strictly in top-down PDF point coordinates
+ * relative to the target page so live SVG preview and exported PDF match 1:1.
+ */
+export function layoutOverlayBox(
+  box: OverlayBox,
+  profile: HandwritingProfile,
+  humanizerSettings: HumanizerSettings
+): OverlayBoxLayoutResult {
+  if (!box.text || box.text.trim().length === 0) {
+    return { glyphs: [], lineCount: 0, overflowed: false, missingChars: [] };
+  }
+
+  // Derive deterministic per-box seed so editing one box never jitters unrelated boxes
+  let boxHash = humanizerSettings.seed | 0;
+  for (let i = 0; i < box.id.length; i++) {
+    boxHash = (Math.imul(31, boxHash) + box.id.charCodeAt(i)) | 0;
+  }
+  const rng = createSeededRng(boxHash >>> 0);
+  const picker = new VariationPicker();
+  const missingSet = new Set<string>();
+
+  const xHeightPt = Math.max(5.5, box.fontSize * 0.6);
+  const penWidthPt = Math.max(0.55, box.penWidth * (box.fontSize / 16));
+  const innerWidthPt = Math.max(24, box.widthPt - OVERLAY_BOX_PADDING_X_PT * 2);
+  const maxWidthXHeight = innerWidthPt / xHeightPt;
+  const lineStepPt = Math.max(box.fontSize * 1.15, box.lineHeight);
+  const firstBaselinePt = box.yPt + OVERLAY_BOX_PADDING_TOP_PT + xHeightPt * 1.45;
+  const maxBaselinePt = box.yPt + box.heightPt - OVERLAY_BOX_PADDING_BOTTOM_PT;
+
+  const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
+  const measureCluster = (cluster: ThaiCluster) => shapeCluster(cluster, metricsGetter).advanceWidth;
+
+  const placedGlyphs: RenderedGlyphPlacement[] = [];
+  const paragraphs = box.text.replace(/\r\n/g, '\n').split('\n');
+  let currentBaselinePt = firstBaselinePt;
+  let lineCount = 0;
+  let overflowed = false;
+
+  for (const paragraph of paragraphs) {
+    if (paragraph.trim().length === 0) {
+      currentBaselinePt += lineStepPt;
+      lineCount += 1;
+      continue;
+    }
+
+    const wrappedLines = wrapParagraphClusters(paragraph, maxWidthXHeight, measureCluster);
+
+    for (const clusters of wrappedLines) {
+      lineCount += 1;
+      if (currentBaselinePt > maxBaselinePt + 1) {
+        overflowed = true;
+      }
+
+      const linePhase = rng() * Math.PI * 2;
+      const lineFreq = 0.8 + rng() * 0.9;
+      let cursorXPt = box.xPt + OVERLAY_BOX_PADDING_X_PT;
+
+      for (const cluster of clusters) {
+        if (cluster.base === ' ' || cluster.base === '\t') {
+          const jitter = computeGlyphJitter(rng, humanizerSettings);
+          cursorXPt += (cluster.base === '\t' ? 1.4 : 0.44) * xHeightPt * jitter.spacingScale;
+          continue;
+        }
+
+        const xRatio = (cursorXPt - (box.xPt + OVERLAY_BOX_PADDING_X_PT)) / innerWidthPt;
+        const driftPt =
+          computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
+          xHeightPt;
+        const glyphBaselinePt = currentBaselinePt + driftPt;
+
+        const jitter = computeGlyphJitter(rng, humanizerSettings);
+        const baseResolved = resolveVariationForChar(cluster.base, profile, picker, rng);
+
+        const chosenMarks = new Map<
+          string,
+          { variation: GlyphVariation; variationIndex: number; isFallback: boolean }
+        >();
+        for (const mChar of [
+          cluster.lowerVowel,
+          cluster.upperVowel,
+          cluster.toneMark,
+          cluster.followingVowel,
+          ...cluster.extraMarks,
+        ]) {
+          if (mChar && !chosenMarks.has(mChar)) {
+            chosenMarks.set(mChar, resolveVariationForChar(mChar, profile, picker, rng));
+          }
+        }
+
+        const shaped = shapeCluster(cluster, (ch) => {
+          if (ch === cluster.base) {
+            return {
+              bounds: baseResolved.variation.bounds,
+              advanceWidth: baseResolved.variation.advanceWidth,
+            };
+          }
+          const found = chosenMarks.get(ch);
+          if (found) {
+            return {
+              bounds: found.variation.bounds,
+              advanceWidth: found.variation.advanceWidth,
+            };
+          }
+          return metricsGetter(ch);
+        });
+
+        const basePaths = buildSvgPathsForVariation(
+          baseResolved.variation,
+          cursorXPt,
+          glyphBaselinePt,
+          xHeightPt,
+          penWidthPt,
+          jitter.sizeScale,
+          jitter.rotationDeg,
+          'base'
+        );
+
+        placedGlyphs.push({
+          char: cluster.base,
+          xPt: cursorXPt,
+          baselineYPt: glyphBaselinePt,
+          rotationDeg: jitter.rotationDeg,
+          sizeScale: jitter.sizeScale,
+          variationIndex: baseResolved.variationIndex,
+          isFallback: baseResolved.isFallback,
+          svgPaths: basePaths,
+          role: 'base',
+        });
+
+        for (const mark of shaped.marks) {
+          const markResolved =
+            chosenMarks.get(mark.char) ?? resolveVariationForChar(mark.char, profile, picker, rng);
+          const markXPt = cursorXPt + mark.dx * xHeightPt;
+          const markBaselinePt = glyphBaselinePt + mark.dy * xHeightPt;
+          const markTilt =
+            mark.role === 'following' ? jitter.rotationDeg : jitter.rotationDeg * 0.55;
+          const markPaths = buildSvgPathsForVariation(
+            markResolved.variation,
+            markXPt,
+            markBaselinePt,
+            xHeightPt,
+            penWidthPt,
+            jitter.sizeScale,
+            markTilt,
+            mark.role
+          );
+          placedGlyphs.push({
+            char: mark.char,
+            xPt: markXPt,
+            baselineYPt: markBaselinePt,
+            rotationDeg: markTilt,
+            sizeScale: jitter.sizeScale,
+            variationIndex: markResolved.variationIndex,
+            isFallback: markResolved.isFallback,
+            svgPaths: markPaths,
+            role: mark.role,
+          });
+        }
+
+        const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
+        cursorXPt += isCombiningOnly ? 0 : shaped.advanceWidth * xHeightPt * jitter.spacingScale;
+      }
+
+      currentBaselinePt += lineStepPt;
+    }
+  }
+
+  return {
+    glyphs: placedGlyphs,
+    lineCount,
+    overflowed,
+    missingChars: Array.from(missingSet),
+  };
+}
+

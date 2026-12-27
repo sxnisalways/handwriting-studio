@@ -1,25 +1,48 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, PenLine } from 'lucide-react';
+import { BookOpen, PenLine, Sparkles, User } from 'lucide-react';
 import { StudioWriter } from './components/StudioWriter';
 import { TrainStudio } from './components/TrainStudio';
-import { createEmptyProfile, loadProfile, saveProfile } from './storage/profileDb';
-import type { CharacterPackId, HandwritingProfile } from './types/handwriting';
+import { createSampleProfile } from './engine/sampleStrokes';
+import {
+  clearPackWithBackup,
+  countSavedGlyphs,
+  createEmptyProfile,
+  importProfileWithBackup,
+  loadBackupSnapshot,
+  loadProfile,
+  resetAllWithBackup,
+  restoreFromBackupSnapshot,
+  saveProfile,
+} from './storage/profileDb';
+import type {
+  CharacterPackId,
+  HandwritingProfile,
+  ProfileBackupSnapshot,
+  ProfileSource,
+} from './types/handwriting';
 
 type MainTab = 'train' | 'writer';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MainTab>('train');
-  const [profile, setProfile] = useState<HandwritingProfile>(() => createEmptyProfile());
+  const [activeSource, setActiveSource] = useState<ProfileSource>('mine');
+  const [myProfile, setMyProfile] = useState<HandwritingProfile>(() => createEmptyProfile());
+  const [backupSnapshot, setBackupSnapshot] = useState<ProfileBackupSnapshot | null>(null);
   const [selectedPackId, setSelectedPackId] = useState<CharacterPackId>('thai-consonants');
   const [selectedChar, setSelectedChar] = useState<string>('ก');
   const [hydrated, setHydrated] = useState<boolean>(false);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
+  // Demo profile is strictly in-memory and read-only; never written to IndexedDB.
+  const demoProfile = useMemo(() => createSampleProfile(), []);
+  const activeProfile = activeSource === 'demo' ? demoProfile : myProfile;
+
   useEffect(() => {
     let cancelled = false;
-    loadProfile().then((loaded) => {
+    Promise.all([loadProfile(), loadBackupSnapshot()]).then(([loaded, backup]) => {
       if (!cancelled) {
-        setProfile(loaded);
+        setMyProfile(loaded);
+        setBackupSnapshot(backup);
         setHydrated(true);
       }
     });
@@ -28,21 +51,51 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const handleSaveProfile = (next: HandwritingProfile) => {
-    setProfile(next);
+  const handleSaveMyProfile = (next: HandwritingProfile) => {
+    setMyProfile(next);
     void saveProfile(next);
+  };
+
+  const handleClearPack = async (packChars: string[]) => {
+    const result = await clearPackWithBackup(myProfile, packChars);
+    setMyProfile(result.nextProfile);
+    if (result.backup) {
+      setBackupSnapshot(result.backup);
+    }
+    return result.removedCount;
+  };
+
+  const handleResetAll = async () => {
+    const result = await resetAllWithBackup(myProfile);
+    setMyProfile(result.nextProfile);
+    if (result.backup) {
+      setBackupSnapshot(result.backup);
+    }
+  };
+
+  const handleImportProfile = async (imported: HandwritingProfile) => {
+    const result = await importProfileWithBackup(myProfile, imported);
+    setMyProfile(result.nextProfile);
+    if (result.backup) {
+      setBackupSnapshot(result.backup);
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (!backupSnapshot) return;
+    const restored = await restoreFromBackupSnapshot(backupSnapshot);
+    setMyProfile(restored);
+    setActiveSource('mine');
   };
 
   const handleJumpToTrainChar = (packId: CharacterPackId, char: string) => {
     setSelectedPackId(packId);
     setSelectedChar(char);
+    setActiveSource('mine');
     setActiveTab('train');
   };
 
-  const trainedTotal = useMemo(
-    () => Object.values(profile.glyphs).filter((vars) => vars.length > 0).length,
-    [profile.glyphs]
-  );
+  const myTrainedTotal = useMemo(() => countSavedGlyphs(myProfile), [myProfile]);
 
   const handleMainTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const order: MainTab[] = ['train', 'writer'];
@@ -62,27 +115,67 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-dvh bg-[#F7F5F0] text-[#1F2430]">
       <header className="safe-header sticky top-0 z-20 border-b border-[#E2DCD0] bg-[#F7F5F0]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2 pb-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/icon.svg"
-              alt="Handwriting Studio Logo"
-              className="h-9 w-9 shrink-0 rounded-xl shadow-sm"
-            />
-            <div className="min-w-0">
-              <h1 className="text-base font-bold leading-tight text-[#1A3C8B] sm:text-lg">
-                Handwriting Studio
-              </h1>
-              <p className="text-[11px] text-[#5C6472]">
-                สตูดิโอลายมือ Apple Pencil · {hydrated ? `${trainedTotal} ตัวอักษรที่บันทึกแล้ว` : 'กำลังโหลด...'}
-              </p>
+        <div className="mx-auto flex max-w-6xl flex-col gap-2 pb-2">
+          <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/icon.svg"
+                alt="Handwriting Studio Logo"
+                className="h-9 w-9 shrink-0 rounded-xl shadow-sm"
+              />
+              <div className="min-w-0">
+                <h1 className="text-base font-bold leading-tight text-[#1A3C8B] sm:text-lg">
+                  Handwriting Studio
+                </h1>
+                <p className="text-[11px] text-[#5C6472]" data-testid="header-profile-summary">
+                  สตูดิโอลายมือ Apple Pencil ·{' '}
+                  {hydrated ? `${myTrainedTotal} ตัวอักษรที่บันทึกแล้ว` : 'กำลังโหลด...'}
+                </p>
+              </div>
+            </div>
+
+            {/* Active Profile Switcher (Non-Destructive: My Handwriting vs Read-Only Demo) */}
+            <div
+              role="group"
+              aria-label="เลือกชุดลายมือ Active Profile Switcher"
+              className="inline-flex w-fit items-center gap-1 rounded-xl border border-[#DDD6C7] bg-[#ECE7DC] p-1"
+            >
+              <button
+                type="button"
+                data-testid="profile-source-mine"
+                aria-pressed={activeSource === 'mine'}
+                onClick={() => setActiveSource('mine')}
+                className={`touch-control inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  activeSource === 'mine'
+                    ? 'bg-white text-[#1A3C8B] shadow-xs'
+                    : 'text-[#5C6472] hover:text-[#1F2430]'
+                }`}
+              >
+                <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>ลายมือของฉัน</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="profile-source-demo"
+                aria-pressed={activeSource === 'demo'}
+                onClick={() => setActiveSource('demo')}
+                className={`touch-control inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  activeSource === 'demo'
+                    ? 'bg-amber-100 text-amber-950 shadow-xs ring-1 ring-amber-300'
+                    : 'text-[#5C6472] hover:text-[#1F2430]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>ตัวอย่าง Demo</span>
+              </button>
             </div>
           </div>
 
           <div
             role="tablist"
             aria-label="โหมดทำงานหลัก Main Workspace"
-            className="tablist-scroll gap-1"
+            className="tablist-scroll gap-1 border-t border-[#E6E0D3] pt-1.5"
             onKeyDown={handleMainTabKeyDown}
           >
             <button
@@ -134,18 +227,28 @@ export const App: React.FC = () => {
         {activeTab === 'train' ? (
           <div role="tabpanel" aria-labelledby="tab-train">
             <TrainStudio
-              profile={profile}
+              profile={activeProfile}
+              myProfile={myProfile}
+              activeSource={activeSource}
+              backupSnapshot={backupSnapshot}
               selectedPackId={selectedPackId}
               selectedChar={selectedChar}
               onSelectPack={setSelectedPackId}
               onSelectChar={setSelectedChar}
-              onSaveProfile={handleSaveProfile}
+              onSwitchSource={setActiveSource}
+              onSaveProfile={handleSaveMyProfile}
+              onClearPack={handleClearPack}
+              onResetAll={handleResetAll}
+              onImportProfile={handleImportProfile}
+              onRestoreBackup={handleRestoreBackup}
             />
           </div>
         ) : (
           <div role="tabpanel" aria-labelledby="tab-writer">
             <StudioWriter
-              profile={profile}
+              profile={activeProfile}
+              activeSource={activeSource}
+              onSwitchSource={setActiveSource}
               onJumpToTrainChar={handleJumpToTrainChar}
             />
           </div>

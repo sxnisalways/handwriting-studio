@@ -3,9 +3,11 @@ import {
   CheckCircle2,
   Download,
   Eraser,
+  Info,
   PenTool,
+  RotateCcw,
   Save,
-  Sparkles,
+  Trash2,
   Undo2,
   Upload,
 } from 'lucide-react';
@@ -21,23 +23,53 @@ import {
   normalizeStrokes,
   renderStrokeOutline,
 } from '../engine/strokeUtils';
-import { createSampleProfile } from '../engine/sampleStrokes';
-import { downloadProfileJson, importProfileJson } from '../storage/profileDb';
+import { countSavedGlyphs, downloadProfileJson, importProfileJson } from '../storage/profileDb';
 import type {
   CharacterPackId,
   GlyphVariation,
   HandwritingProfile,
+  ProfileBackupSnapshot,
+  ProfileSource,
   StrokePoint,
 } from '../types/handwriting';
+import { ConfirmDialog } from './ConfirmDialog';
 import { DrawingCanvas } from './DrawingCanvas';
 
 interface TrainStudioProps {
   profile: HandwritingProfile;
+  myProfile: HandwritingProfile;
+  activeSource: ProfileSource;
+  backupSnapshot: ProfileBackupSnapshot | null;
   selectedPackId: CharacterPackId;
   selectedChar: string;
   onSelectPack: (packId: CharacterPackId) => void;
   onSelectChar: (char: string) => void;
+  onSwitchSource: (source: ProfileSource) => void;
   onSaveProfile: (next: HandwritingProfile) => void;
+  onClearPack: (packChars: string[], packLabel: string) => Promise<number>;
+  onResetAll: () => Promise<void>;
+  onImportProfile: (imported: HandwritingProfile) => Promise<void>;
+  onRestoreBackup: () => Promise<void>;
+}
+
+type PendingDialog =
+  | { type: 'clear-pack' }
+  | { type: 'reset-all' }
+  | { type: 'import-json'; imported: HandwritingProfile; charCount: number }
+  | { type: 'restore-backup' }
+  | null;
+
+function formatThaiTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: 'short',
+    });
+  } catch {
+    return iso.slice(0, 16).replace('T', ' ');
+  }
 }
 
 const SlotThumbnail: React.FC<{ variation?: GlyphVariation }> = ({ variation }) => {
@@ -79,11 +111,19 @@ const SlotThumbnail: React.FC<{ variation?: GlyphVariation }> = ({ variation }) 
 
 export const TrainStudio: React.FC<TrainStudioProps> = ({
   profile,
+  myProfile,
+  activeSource,
+  backupSnapshot,
   selectedPackId,
   selectedChar,
   onSelectPack,
   onSelectChar,
+  onSwitchSource,
   onSaveProfile,
+  onClearPack,
+  onResetAll,
+  onImportProfile,
+  onRestoreBackup,
 }) => {
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [draftStrokes, setDraftStrokes] = useState<StrokePoint[][]>([]);
@@ -91,9 +131,11 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [statusError, setStatusError] = useState<string>('');
+  const [pendingDialog, setPendingDialog] = useState<PendingDialog>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
+  const isDemo = activeSource === 'demo';
   const activePack = useMemo(
     () => CHARACTER_PACKS.find((p) => p.id === selectedPackId) ?? CHARACTER_PACKS[0],
     [selectedPackId]
@@ -104,7 +146,20 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
     [profile.glyphs, selectedChar]
   );
 
-  // Sync draft canvas strokes when switching character or variation slot
+  const mySavedTotal = useMemo(() => countSavedGlyphs(myProfile), [myProfile]);
+
+  const packSavedCount = useMemo(
+    () => activePack.chars.filter((ch) => (profile.glyphs[ch]?.length ?? 0) > 0).length,
+    [activePack.chars, profile.glyphs]
+  );
+
+  // Clear stale save/error notifications when switching between My Handwriting and Demo
+  useEffect(() => {
+    setStatusMessage('');
+    setStatusError('');
+  }, [activeSource]);
+
+  // Sync draft canvas strokes when switching character, variation slot, or profile source
   useEffect(() => {
     const existing = charVariations.find((v) => v.slotIndex === selectedSlot);
     if (existing) {
@@ -112,7 +167,7 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
     } else {
       setDraftStrokes([]);
     }
-  }, [charVariations, selectedChar, selectedSlot, canvasHeight]);
+  }, [charVariations, selectedChar, selectedSlot, canvasHeight, activeSource]);
 
   // Progress counts
   const packTrainedCount = useMemo(
@@ -163,26 +218,29 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
   };
 
   const handleUndo = () => {
+    if (isDemo) return;
     setDraftStrokes((prev) => prev.slice(0, -1));
   };
 
   const handleClearSlot = () => {
+    if (isDemo) return;
     setDraftStrokes([]);
-    const existing = profile.glyphs[selectedChar] ?? [];
+    const existing = myProfile.glyphs[selectedChar] ?? [];
     const remaining = existing.filter((v) => v.slotIndex !== selectedSlot);
     if (remaining.length !== existing.length) {
-      const nextGlyphs = { ...profile.glyphs };
+      const nextGlyphs = { ...myProfile.glyphs };
       if (remaining.length === 0) {
         delete nextGlyphs[selectedChar];
       } else {
         nextGlyphs[selectedChar] = remaining;
       }
-      onSaveProfile({ ...profile, glyphs: nextGlyphs });
+      onSaveProfile({ ...myProfile, glyphs: nextGlyphs });
       notify(`ล้างช่องที่ ${selectedSlot + 1} ของ "${selectedChar}" แล้ว`);
     }
   };
 
   const handleSaveAndNext = () => {
+    if (isDemo) return;
     if (draftStrokes.length === 0) {
       notify('กรุณาวาดตัวอักษรก่อนกดบันทึก (Please draw strokes first)', true);
       return;
@@ -198,15 +256,15 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
       createdAt: new Date().toISOString(),
     };
 
-    const existing = (profile.glyphs[selectedChar] ?? []).filter(
+    const existing = (myProfile.glyphs[selectedChar] ?? []).filter(
       (v) => v.slotIndex !== selectedSlot
     );
     const updatedList = [...existing, variation].sort((a, b) => a.slotIndex - b.slotIndex);
 
     onSaveProfile({
-      ...profile,
+      ...myProfile,
       glyphs: {
-        ...profile.glyphs,
+        ...myProfile.glyphs,
         [selectedChar]: updatedList,
       },
     });
@@ -225,29 +283,62 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
     }
   };
 
-  const handleLoadDemo = () => {
-    const sample = createSampleProfile();
-    onSaveProfile(sample);
-    notify('โหลดลายมือตัวอย่างครบทุกหมวดแล้ว (3 รูปแบบต่อตัวอักษร) พร้อมทดสอบเขียนและส่งออก PDF!');
-  };
-
   const handleExportJson = () => {
-    downloadProfileJson(profile);
-    notify('ส่งออกไฟล์สำรองลายมือ JSON เรียบร้อยแล้ว');
+    downloadProfileJson(isDemo ? profile : myProfile);
+    notify(
+      isDemo
+        ? 'ส่งออกไฟล์ตัวอย่าง Demo JSON เรียบร้อยแล้ว'
+        : 'ส่งออกไฟล์สำรองลายมือ JSON เรียบร้อยแล้ว'
+    );
   };
 
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const text = await file.text();
       const imported = importProfileJson(text);
-      onSaveProfile(imported);
-      notify(`นำเข้าโปรไฟล์สำเร็จ (${Object.keys(imported.glyphs).length} ตัวอักษร)`);
+      const charCount = countSavedGlyphs(imported);
+      setPendingDialog({ type: 'import-json', imported, charCount });
     } catch (err) {
       notify(err instanceof Error ? err.message : 'นำเข้าไฟล์ไม่สำเร็จ', true);
     } finally {
       e.target.value = '';
+    }
+  };
+
+  const handleConfirmAction = async () => {
+    const dialog = pendingDialog;
+    setPendingDialog(null);
+    if (!dialog) return;
+
+    if (dialog.type === 'clear-pack') {
+      const removed = await onClearPack(activePack.chars, activePack.labelTh);
+      setDraftStrokes([]);
+      notify(
+        removed > 0
+          ? `ล้างหมวด "${activePack.shortLabelTh}" แล้ว (${removed} ตัวอักษร) · สำรองข้อมูลเดิมไว้แล้ว`
+          : `ไม่มีลายมือที่บันทึกในหมวด "${activePack.shortLabelTh}"`
+      );
+      return;
+    }
+
+    if (dialog.type === 'reset-all') {
+      await onResetAll();
+      setDraftStrokes([]);
+      notify('เริ่มใหม่ทั้งหมดแล้ว — สามารถกด "กู้คืนสำรองล่าสุด" ได้หากเปลี่ยนใจ');
+      return;
+    }
+
+    if (dialog.type === 'import-json') {
+      await onImportProfile(dialog.imported);
+      notify(`นำเข้าโปรไฟล์สำเร็จ (${dialog.charCount} ตัวอักษร) · สำรองข้อมูลเดิมไว้แล้ว`);
+      return;
+    }
+
+    if (dialog.type === 'restore-backup' && backupSnapshot) {
+      await onRestoreBackup();
+      notify(`กู้คืนลายมือจากสำรองล่าสุดแล้ว (${backupSnapshot.glyphCount} ตัวอักษร)`);
     }
   };
 
@@ -256,13 +347,45 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Progress & Demo Action Header */}
+      {/* Read-only Demo Mode Banner */}
+      {isDemo && (
+        <div
+          role="status"
+          data-testid="demo-readonly-banner"
+          className="flex flex-col gap-2.5 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-950 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+            <div>
+              <p className="font-bold">โหมดอ่านอย่างเดียว: ตัวอย่าง Demo (Read-only)</p>
+              <p className="text-xs text-amber-900">
+                ลายมือจริงของคุณ ({mySavedTotal} ตัวอักษร) ถูกแยกเก็บไว้อย่างปลอดภัยในเครื่องและไม่ถูกเขียนทับ
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="switch-back-mine-btn"
+            onClick={() => onSwitchSource('mine')}
+            className="touch-control shrink-0 rounded-xl bg-amber-800 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-amber-900"
+          >
+            กลับไปลายมือของฉัน
+          </button>
+        </div>
+      )}
+
+      {/* Progress & Profile Safety Action Header */}
       <section className="rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-col gap-3">
+          <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold text-[#1F2430]">
                 ความคืบหน้าชุดหลักภาษาไทย (Core Thai 84 ตัว)
+                {isDemo && (
+                  <span className="ml-2 rounded-lg bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
+                    Demo
+                  </span>
+                )}
               </h2>
               <span
                 data-testid="core-progress-text"
@@ -273,47 +396,85 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
             </div>
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#ECE7DC]">
               <div
-                className="h-full rounded-full bg-[#1A3C8B] transition-all duration-300"
+                className={`h-full rounded-full transition-all duration-300 ${
+                  isDemo ? 'bg-amber-600' : 'bg-[#1A3C8B]'
+                }`}
                 style={{ width: `${Math.max(corePercent, coreTrainedCount > 0 ? 4 : 0)}%` }}
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="load-demo-btn"
-              onClick={handleLoadDemo}
-              className="touch-control inline-flex items-center gap-1.5 rounded-xl bg-[#1A3C8B] px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#153173] active:scale-[0.98]"
-            >
-              <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>โหลดลายมือตัวอย่าง (Demo)</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EBE0] pt-3">
+            {/* Backup / Restore / Export / Import */}
+            <div className="flex flex-wrap items-center gap-2">
+              {backupSnapshot && (
+                <button
+                  type="button"
+                  data-testid="restore-backup-btn"
+                  disabled={isDemo}
+                  onClick={() => setPendingDialog({ type: 'restore-backup' })}
+                  className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#1A3C8B]/30 bg-[#E8EEF9] px-3 py-2 text-xs font-semibold text-[#1A3C8B] transition hover:bg-[#DCE6F7] disabled:cursor-not-allowed disabled:opacity-45"
+                  title={`สำรองเมื่อ ${formatThaiTime(backupSnapshot.savedAt)}`}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    กู้คืนสำรองล่าสุด ({backupSnapshot.glyphCount} ตัว · {formatThaiTime(backupSnapshot.savedAt)})
+                  </span>
+                </button>
+              )}
 
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-2 text-sm font-medium text-[#1F2430] transition hover:bg-[#F1EDE4]"
-            >
-              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>ส่งออก JSON</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430] transition hover:bg-[#F1EDE4]"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>ส่งออก JSON</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-2 text-sm font-medium text-[#1F2430] transition hover:bg-[#F1EDE4]"
-            >
-              <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>นำเข้า JSON</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              onChange={handleImportJson}
-            />
+              <button
+                type="button"
+                data-testid="import-json-btn"
+                disabled={isDemo}
+                onClick={() => fileInputRef.current?.click()}
+                className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430] transition hover:bg-[#F1EDE4] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>นำเข้า JSON</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={handleImportFileChange}
+              />
+            </div>
+
+            {/* Destructive Clear / Reset Controls (enabled only in ลายมือของฉัน mode) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="clear-pack-btn"
+                disabled={isDemo || packSavedCount === 0}
+                onClick={() => setPendingDialog({ type: 'clear-pack' })}
+                className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Eraser className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>ล้างเฉพาะหมวดนี้</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="reset-all-btn"
+                disabled={isDemo || mySavedTotal === 0}
+                onClick={() => setPendingDialog({ type: 'reset-all' })}
+                className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>เริ่มใหม่ทั้งหมด</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -459,13 +620,14 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
             onStrokesChange={setDraftStrokes}
             onCanvasHeightChange={setCanvasHeight}
             palmRejection={palmRejection}
+            readOnly={isDemo}
           />
 
           {/* Variation Slots 1..5 */}
           <div>
             <div className="mb-1.5 flex items-center justify-between text-xs text-[#5C6472]">
               <span>ช่องรูปแบบลายมือ (Slots 1–5)</span>
-              <span>คลิกช่องเพื่อดูหรือแก้ไข</span>
+              <span>คลิกช่องเพื่อดู{isDemo ? 'ตัวอย่าง' : 'หรือแก้ไข'}</span>
             </div>
             <div className="grid grid-cols-5 gap-2">
               {Array.from({ length: MAX_VARIATIONS }).map((_, slotIdx) => {
@@ -505,7 +667,7 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
               <button
                 type="button"
                 onClick={handleUndo}
-                disabled={draftStrokes.length === 0}
+                disabled={isDemo || draftStrokes.length === 0}
                 className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-white px-3.5 py-2 text-sm font-medium text-[#1F2430] transition hover:bg-[#F1EDE4] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Undo2 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -515,7 +677,8 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
               <button
                 type="button"
                 onClick={handleClearSlot}
-                className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-white px-3.5 py-2 text-sm font-medium text-[#1F2430] transition hover:bg-red-50 hover:text-red-700"
+                disabled={isDemo}
+                className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-white px-3.5 py-2 text-sm font-medium text-[#1F2430] transition hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Eraser className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>ล้างช่อง (Clear)</span>
@@ -525,8 +688,9 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
             <button
               type="button"
               data-testid="save-next-btn"
+              disabled={isDemo}
               onClick={handleSaveAndNext}
-              className="touch-control inline-flex items-center gap-1.5 rounded-xl bg-[#166534] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#14532D] active:scale-[0.98]"
+              className="touch-control inline-flex items-center gap-1.5 rounded-xl bg-[#166534] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#14532D] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>บันทึกและถัดไป (Save & Next)</span>
@@ -534,6 +698,60 @@ export const TrainStudio: React.FC<TrainStudioProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Reusable In-App Accessible Confirmation Dialog (single active instance) */}
+      <ConfirmDialog
+        open={pendingDialog !== null}
+        title={
+          pendingDialog?.type === 'clear-pack'
+            ? `ล้างเฉพาะหมวด "${activePack.shortLabelTh}"?`
+            : pendingDialog?.type === 'reset-all'
+              ? 'เริ่มใหม่ทั้งหมด (Reset All)?'
+              : pendingDialog?.type === 'import-json'
+                ? 'นำเข้าโปรไฟล์ JSON ทับของเดิม?'
+                : pendingDialog?.type === 'restore-backup'
+                  ? 'กู้คืนลายมือจากสำรองล่าสุด?'
+                  : ''
+        }
+        description={
+          pendingDialog?.type === 'clear-pack'
+            ? `ลายมือที่บันทึกไว้ ${packSavedCount} ตัวอักษรในหมวด "${activePack.labelTh}" จะถูกลบออก`
+            : pendingDialog?.type === 'reset-all'
+              ? `ลายมือที่บันทึกไว้ทั้งหมด ${mySavedTotal} ตัวอักษรใน "ลายมือของฉัน" จะถูกล้างออก`
+              : pendingDialog?.type === 'import-json'
+                ? `ไฟล์นี้มีลายมือ ${pendingDialog.charCount} ตัวอักษร และจะแทนที่ข้อมูลปัจจุบัน (${mySavedTotal} ตัวอักษร) ใน "ลายมือของฉัน"`
+                : pendingDialog?.type === 'restore-backup' && backupSnapshot
+                  ? `จะกู้คืนลายมือจำนวน ${backupSnapshot.glyphCount} ตัวอักษร ที่สำรองไว้เมื่อ ${formatThaiTime(backupSnapshot.savedAt)}`
+                  : ''
+        }
+        detail={
+          pendingDialog?.type === 'clear-pack'
+            ? mySavedTotal > 0
+              ? 'ระบบจะบันทึกสำรองล่าสุด (backup_latest) ให้อัตโนมัติก่อนลบ สามารถกดกู้คืนได้ทันที'
+              : undefined
+            : pendingDialog?.type === 'reset-all'
+              ? 'ระบบจะบันทึกสำรองล่าสุด (backup_latest) ให้อัตโนมัติก่อนเริ่มใหม่ คุณสามารถกดกู้คืนกลับมาได้'
+              : pendingDialog?.type === 'import-json'
+                ? 'ระบบจะบันทึกสำรองล่าสุด (backup_latest) ของข้อมูลปัจจุบันไว้ให้อัตโนมัติก่อนเขียนทับ'
+                : pendingDialog?.type === 'restore-backup'
+                  ? `ข้อมูลปัจจุบันใน "ลายมือของฉัน" (${mySavedTotal} ตัวอักษร) จะถูกแทนที่ด้วยสำรองล่าสุด`
+                  : undefined
+        }
+        confirmLabel={
+          pendingDialog?.type === 'clear-pack'
+            ? 'ยืนยันล้างหมวดนี้'
+            : pendingDialog?.type === 'reset-all'
+              ? 'ยืนยันเริ่มใหม่ทั้งหมด'
+              : pendingDialog?.type === 'import-json'
+                ? 'ยืนยันนำเข้า JSON'
+                : 'ยืนยันกู้คืน'
+        }
+        tone={pendingDialog?.type === 'restore-backup' ? 'primary' : 'danger'}
+        onConfirm={() => {
+          void handleConfirmAction();
+        }}
+        onCancel={() => setPendingDialog(null)}
+      />
     </div>
   );
 };

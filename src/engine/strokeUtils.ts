@@ -176,38 +176,122 @@ export function renderStrokeOutline(points: StrokePoint[], size: number): number
   });
 }
 
+export const MIN_OUTLINE_POINT_DISTANCE = 0.35;
+export const COLLINEAR_TOLERANCE = 0.09;
+
 function fmt(n: number): string {
   if (!Number.isFinite(n)) return '0';
-  return n.toFixed(2);
+  const rounded = Math.round(n * 10) / 10;
+  if (Math.abs(rounded) < 0.05) return '0';
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace(/\.0$/, '');
+}
+
+function pointToSegmentDistSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abLenSq = abx * abx + aby * aby;
+  if (abLenSq < 1e-6) {
+    const dx = px - ax;
+    const dy = py - ay;
+    return dx * dx + dy * dy;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / abLenSq));
+  const cx = ax + t * abx;
+  const cy = ay + t * aby;
+  const dx = px - cx;
+  const dy = py - cy;
+  return dx * dx + dy * dy;
 }
 
 /**
- * Generates an explicit SVG path using only M, Q, and Z commands
+ * Removes consecutive outline points closer than minDist units and lightly
+ * prunes near-collinear interior points while preserving start, end, and
+ * overall curve fidelity.
+ */
+function decimateOutlinePoints(outline: number[][], minDist = MIN_OUTLINE_POINT_DISTANCE): number[][] {
+  const len = outline.length;
+  if (len <= 4) return outline;
+
+  const minDistSq = minDist * minDist;
+  const tolSq = COLLINEAR_TOLERANCE * COLLINEAR_TOLERANCE;
+  const spaced: number[][] = [outline[0]];
+  let prev = outline[0];
+
+  for (let i = 1; i < len - 1; i++) {
+    const curr = outline[i];
+    const dx = curr[0] - prev[0];
+    const dy = curr[1] - prev[1];
+    if (dx * dx + dy * dy >= minDistSq) {
+      spaced.push(curr);
+      prev = curr;
+    }
+  }
+
+  const last = outline[len - 1];
+  const ldx = last[0] - spaced[spaced.length - 1][0];
+  const ldy = last[1] - spaced[spaced.length - 1][1];
+  if (ldx * ldx + ldy * ldy >= minDistSq * 0.25) {
+    spaced.push(last);
+  }
+
+  if (spaced.length <= 4) {
+    return spaced.length >= 3 ? spaced : outline;
+  }
+
+  // Light collinear pruning pass
+  const kept: number[][] = [spaced[0]];
+  for (let i = 1; i < spaced.length - 1; i++) {
+    const a = kept[kept.length - 1];
+    const b = spaced[i];
+    const c = spaced[i + 1];
+    const segLenSq = (c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2;
+    if (segLenSq <= 9 && pointToSegmentDistSq(b[0], b[1], a[0], a[1], c[0], c[1]) <= tolSq) {
+      continue;
+    }
+    kept.push(b);
+  }
+  kept.push(spaced[spaced.length - 1]);
+
+  return kept.length >= 3 ? kept : spaced;
+}
+
+/**
+ * Generates a compact explicit SVG path using only M, Q, and Z commands
  * (no chained Q shorthand) so both Canvas Path2D and pdf-lib drawSvgPath
  * parse the outline identically.
  */
 export function getSvgPathFromStroke(outline: number[][]): string {
-  const len = outline.length;
+  if (outline.length < 3) return '';
+
+  const simplified = decimateOutlinePoints(outline, MIN_OUTLINE_POINT_DISTANCE);
+  const len = simplified.length;
   if (len < 3) return '';
 
   const parts: string[] = [];
-  const first = outline[0];
-  const last = outline[len - 1];
+  const first = simplified[0];
+  const last = simplified[len - 1];
   const startX = (first[0] + last[0]) / 2;
   const startY = (first[1] + last[1]) / 2;
 
-  parts.push(`M ${fmt(startX)} ${fmt(startY)}`);
+  parts.push(`M${fmt(startX)} ${fmt(startY)}`);
 
   for (let i = 0; i < len; i++) {
-    const curr = outline[i];
-    const next = outline[(i + 1) % len];
+    const curr = simplified[i];
+    const next = simplified[(i + 1) % len];
     const midX = (curr[0] + next[0]) / 2;
     const midY = (curr[1] + next[1]) / 2;
-    parts.push(`Q ${fmt(curr[0])} ${fmt(curr[1])} ${fmt(midX)} ${fmt(midY)}`);
+    parts.push(`Q${fmt(curr[0])} ${fmt(curr[1])} ${fmt(midX)} ${fmt(midY)}`);
   }
 
   parts.push('Z');
-  return parts.join(' ');
+  return parts.join('');
 }
 
 function makeCircleStroke(cx: number, cy: number, rx: number, ry: number, steps = 10): StrokePoint[] {

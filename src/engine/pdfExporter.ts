@@ -1,15 +1,26 @@
-import { PDFDocument, rgb, type RGB } from 'pdf-lib';
-import type { WriterSettings } from '../types/handwriting';
+import type {
+  HandwritingProfile,
+  HumanizerSettings,
+  OverlayBox,
+  WriterSettings,
+} from '../types/handwriting';
 import {
   A4_HEIGHT_PT,
   A4_WIDTH_PT,
   GRID_CELL_SIZE_PT,
   PAGE_MARGIN_LEFT_PT,
   getPaperPalette,
+  layoutOverlayBox,
   type LayoutDocumentResult,
 } from './layoutEngine';
 
-function hexToRgb(hex: string): RGB {
+type PdfLibModule = typeof import('pdf-lib');
+
+async function loadPdfLib(): Promise<PdfLibModule> {
+  return import('pdf-lib');
+}
+
+function hexToRgb(pdfLib: PdfLibModule, hex: string) {
   const cleaned = hex.trim().replace(/^#/, '');
   const full =
     cleaned.length === 3
@@ -19,34 +30,151 @@ function hexToRgb(hex: string): RGB {
           .join('')
       : cleaned;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) {
-    return rgb(0.102, 0.235, 0.545); // fallback #1A3C8B
+    return pdfLib.rgb(0.102, 0.235, 0.545); // fallback #1A3C8B
   }
   const r = parseInt(full.slice(0, 2), 16) / 255;
   const g = parseInt(full.slice(2, 4), 16) / 255;
   const b = parseInt(full.slice(4, 6), 16) / 255;
-  return rgb(r, g, b);
+  return pdfLib.rgb(r, g, b);
+}
+
+function fmtPdf(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  if (Math.abs(r) < 0.05) return '0';
+  return Number.isInteger(r) ? String(r) : r.toFixed(1).replace(/\.0$/, '');
+}
+
+const SVG_CMD_RE = /([MQZ])([^MQZ]*)/g;
+const NUM_RE = /-?\d*\.?\d+/g;
+
+/**
+ * Converts compact M/Q/Z SVG paths directly into compact PDF vector operators
+ * with 1-decimal precision. Short micro-chords (<= 2.5 pt, where quadratic
+ * sagitta is sub-pixel even at high zoom) emit `l`; longer spans emit exact
+ * quadratic-to-cubic Bezier `c` operators to keep large strokes silky smooth.
+ */
+function svgPathsToPdfOps(paths: string[]): string {
+  const chunks: string[] = [];
+  for (const pathStr of paths) {
+    if (!pathStr) continue;
+    let curX = 0;
+    let curY = 0;
+    SVG_CMD_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = SVG_CMD_RE.exec(pathStr)) !== null) {
+      const cmd = match[1];
+      if (cmd === 'Z') {
+        chunks.push('h');
+        continue;
+      }
+      const nums = match[2].match(NUM_RE);
+      if (!nums) continue;
+      if (cmd === 'M' && nums.length >= 2) {
+        curX = parseFloat(nums[0]);
+        curY = parseFloat(nums[1]);
+        chunks.push(`${fmtPdf(curX)} ${fmtPdf(curY)} m`);
+      } else if (cmd === 'Q' && nums.length >= 4) {
+        const qx = parseFloat(nums[0]);
+        const qy = parseFloat(nums[1]);
+        const x2 = parseFloat(nums[2]);
+        const y2 = parseFloat(nums[3]);
+        const dx = x2 - curX;
+        const dy = y2 - curY;
+        const chordSq = dx * dx + dy * dy;
+        if (chordSq <= 6.25) {
+          // Chord <= 2.5 pt: emit compact polygon vertex matching smooth outline
+          chunks.push(`${fmtPdf(qx)} ${fmtPdf(qy)} l`);
+        } else {
+          const cp1x = curX + (2 / 3) * (qx - curX);
+          const cp1y = curY + (2 / 3) * (qy - curY);
+          const cp2x = x2 + (2 / 3) * (qx - x2);
+          const cp2y = y2 + (2 / 3) * (qy - y2);
+          chunks.push(
+            `${fmtPdf(cp1x)} ${fmtPdf(cp1y)} ${fmtPdf(cp2x)} ${fmtPdf(cp2y)} ${fmtPdf(x2)} ${fmtPdf(y2)} c`
+          );
+        }
+        curX = x2;
+        curY = y2;
+      }
+    }
+    chunks.push('f');
+  }
+  return chunks.join('\n');
+}
+
+function drawCompactSvgPaths(
+  pdfDoc: import('pdf-lib').PDFDocument,
+  page: import('pdf-lib').PDFPage,
+  paths: string[],
+  pageHeightPt: number,
+  colorRgb: { r: number; g: number; b: number },
+  opacity?: number
+): void {
+  if (paths.length === 0) return;
+
+  const ops = svgPathsToPdfOps(paths);
+  if (!ops) return;
+
+  let gsLine = '';
+  if (opacity !== undefined && opacity < 0.999) {
+    const gsDict = pdfDoc.context.obj({
+      Type: 'ExtGState',
+      ca: Number(opacity.toFixed(2)),
+      CA: Number(opacity.toFixed(2)),
+    });
+    const gsKey = page.node.newExtGState('GS', gsDict);
+    gsLine = `${gsKey.toString()} gs\n`;
+  }
+
+  const r = colorRgb.r.toFixed(3).replace(/\.?0+$/, '') || '0';
+  const g = colorRgb.g.toFixed(3).replace(/\.?0+$/, '') || '0';
+  const b = colorRgb.b.toFixed(3).replace(/\.?0+$/, '') || '0';
+  const content = `q\n1 0 0 -1 0 ${fmtPdf(pageHeightPt)} cm\n${gsLine}${r} ${g} ${b} rg\n${ops}\nQ\n`;
+  const stream = pdfDoc.context.flateStream(content);
+  const streamRef = pdfDoc.context.register(stream);
+  page.node.addContentStream(streamRef);
+}
+
+function hexToRgbTuple(hex: string): { r: number; g: number; b: number } {
+  const cleaned = hex.trim().replace(/^#/, '');
+  const full =
+    cleaned.length === 3
+      ? cleaned
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : cleaned;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    return { r: 0.102, g: 0.235, b: 0.545 }; // fallback #1A3C8B
+  }
+  return {
+    r: parseInt(full.slice(0, 2), 16) / 255,
+    g: parseInt(full.slice(2, 4), 16) / 255,
+    b: parseInt(full.slice(4, 6), 16) / 255,
+  };
 }
 
 /**
- * Generates a crisp multi-page A4 (595.28 x 841.89 pt) Vector PDF using pdf-lib.
- * Every glyph outline is emitted as a true vector SVG path (drawSvgPath) so
- * handwriting remains razor-sharp at any zoom level in GoodNotes.
+ * Generates a crisp multi-page A4 (595.28 x 841.89 pt) Vector PDF using lazy-loaded pdf-lib.
+ * Glyph outlines are emitted into compact flate-compressed PDF vector content streams
+ * with 1-decimal cubic Bezier coordinates so output stays well under 1 MB for 2-page Thai notes
+ * while remaining razor-sharp at any zoom level in GoodNotes.
  */
 export async function exportLayoutToVectorPdf(
   layout: LayoutDocumentResult,
   writerSettings: WriterSettings
 ): Promise<Uint8Array> {
+  const pdfLib = await loadPdfLib();
+  const { PDFDocument } = pdfLib;
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle('Handwriting Studio Document');
   pdfDoc.setCreator('Handwriting Studio PWA');
   pdfDoc.setProducer('pdf-lib (Vector Paths)');
 
   const palette = getPaperPalette(writerSettings.paperTemplate);
-  const bgColor = hexToRgb(palette.background);
-  const lineColor = hexToRgb(palette.lineColor);
-  const marginLineColor = hexToRgb(palette.marginLineColor);
-  const inkColor = hexToRgb(writerSettings.inkColor);
-  const fallbackColor = rgb(0.58, 0.64, 0.72);
+  const bgColor = hexToRgb(pdfLib, palette.background);
+  const lineColor = hexToRgb(pdfLib, palette.lineColor);
+  const marginLineColor = hexToRgb(pdfLib, palette.marginLineColor);
 
   for (const layoutPage of layout.pages) {
     const page = pdfDoc.addPage([A4_WIDTH_PT, A4_HEIGHT_PT]);
@@ -96,27 +224,203 @@ export async function exportLayoutToVectorPdf(
       });
     }
 
-    // 5. Draw every perfect-freehand glyph outline as a filled vector SVG path.
-    // pdf-lib drawSvgPath applies translate(x, y) + scale(1, -1), so y = A4_HEIGHT_PT
-    // maps top-down SVG coordinates directly onto PDF page space.
+    // 5. Batch same-style SVG paths to avoid thousands of redundant q/gs/rg/Q operators
+    const inkPathChunks: string[] = [];
+    const fallbackPathChunks: string[] = [];
     for (const line of layoutPage.lines) {
       for (const glyph of line.glyphs) {
-        const color = glyph.isFallback ? fallbackColor : inkColor;
-        const opacity = glyph.isFallback ? 0.36 : 0.96;
+        const target = glyph.isFallback ? fallbackPathChunks : inkPathChunks;
         for (const svgPath of glyph.svgPaths) {
-          if (!svgPath) continue;
-          page.drawSvgPath(svgPath, {
-            x: 0,
-            y: A4_HEIGHT_PT,
-            color,
-            opacity,
-          });
+          if (svgPath) target.push(svgPath);
         }
       }
     }
+
+    drawCompactSvgPaths(
+      pdfDoc,
+      page,
+      inkPathChunks,
+      A4_HEIGHT_PT,
+      hexToRgbTuple(writerSettings.inkColor)
+    );
+    drawCompactSvgPaths(
+      pdfDoc,
+      page,
+      fallbackPathChunks,
+      A4_HEIGHT_PT,
+      { r: 0.58, g: 0.64, b: 0.72 },
+      0.36
+    );
   }
 
-  return pdfDoc.save();
+  return pdfDoc.save({ useObjectStreams: true });
+}
+
+/**
+ * Generates a clean 2-page A4 sample worksheet PDF client-side via lazy-loaded pdf-lib
+ * so users and automated tests can immediately test PDF Overlay mode.
+ */
+export async function generateSampleWorksheetPdf(): Promise<Uint8Array> {
+  const pdfLib = await loadPdfLib();
+  const { PDFDocument, StandardFonts, rgb } = pdfLib;
+
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.setTitle('Sample Worksheet - Handwriting Studio');
+  pdfDoc.setCreator('Handwriting Studio PWA');
+
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+  const navy = rgb(0.102, 0.235, 0.545);
+  const slate = rgb(0.22, 0.27, 0.34);
+  const muted = rgb(0.45, 0.5, 0.58);
+  const ruleLine = rgb(0.81, 0.85, 0.91);
+  const boxBorder = rgb(0.75, 0.8, 0.88);
+  const lightBg = rgb(0.97, 0.98, 1);
+
+  const drawQuestionBlock = (
+    page: ReturnType<typeof pdfDoc.addPage>,
+    yTop: number,
+    num: string,
+    prompt: string,
+    lineCount: number
+  ) => {
+    const startY = A4_HEIGHT_PT - yTop;
+    page.drawText(`${num}. ${prompt}`, {
+      x: 48,
+      y: startY,
+      size: 12,
+      font: fontBold,
+      color: slate,
+    });
+
+    const boxTopY = yTop + 14;
+    const lineSpacing = 28;
+    const boxHeight = lineCount * lineSpacing + 14;
+
+    page.drawRectangle({
+      x: 48,
+      y: A4_HEIGHT_PT - (boxTopY + boxHeight),
+      width: A4_WIDTH_PT - 96,
+      height: boxHeight,
+      color: lightBg,
+      borderColor: boxBorder,
+      borderWidth: 0.75,
+    });
+
+    for (let i = 1; i <= lineCount; i++) {
+      const lineY = A4_HEIGHT_PT - (boxTopY + i * lineSpacing);
+      page.drawLine({
+        start: { x: 60, y: lineY },
+        end: { x: A4_WIDTH_PT - 60, y: lineY },
+        thickness: 0.6,
+        color: ruleLine,
+      });
+    }
+  };
+
+  // Page 1
+  const p1 = pdfDoc.addPage([A4_WIDTH_PT, A4_HEIGHT_PT]);
+  p1.drawRectangle({ x: 0, y: 0, width: A4_WIDTH_PT, height: A4_HEIGHT_PT, color: rgb(1, 1, 1) });
+  p1.drawRectangle({ x: 0, y: A4_HEIGHT_PT - 76, width: A4_WIDTH_PT, height: 76, color: navy });
+  p1.drawText('SAMPLE WORKSHEET (PDF OVERLAY DEMO)', {
+    x: 48,
+    y: A4_HEIGHT_PT - 38,
+    size: 16,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  p1.drawText('Handwriting Studio  |  Page 1 of 2  |  Name: ____________________   Date: ____________', {
+    x: 48,
+    y: A4_HEIGHT_PT - 58,
+    size: 9.5,
+    font: fontRegular,
+    color: rgb(0.86, 0.9, 0.98),
+  });
+
+  drawQuestionBlock(p1, 118, '1', 'Write a short summary of today\'s lesson (Thai or English):', 6);
+  drawQuestionBlock(p1, 355, '2', 'List 3 key concepts you want to remember for the quiz:', 5);
+  drawQuestionBlock(p1, 560, '3', 'Reflection / Notes for teacher review:', 6);
+
+  p1.drawText('Handwriting Studio Demo Worksheet  -  Page 1 / 2', {
+    x: A4_WIDTH_PT / 2 - 110,
+    y: 26,
+    size: 9,
+    font: fontRegular,
+    color: muted,
+  });
+
+  // Page 2
+  const p2 = pdfDoc.addPage([A4_WIDTH_PT, A4_HEIGHT_PT]);
+  p2.drawRectangle({ x: 0, y: 0, width: A4_WIDTH_PT, height: A4_HEIGHT_PT, color: rgb(1, 1, 1) });
+  p2.drawRectangle({ x: 0, y: A4_HEIGHT_PT - 56, width: A4_WIDTH_PT, height: 56, color: navy });
+  p2.drawText('SAMPLE WORKSHEET - PAGE 2 (PRACTICE & ANSWERS)', {
+    x: 48,
+    y: A4_HEIGHT_PT - 34,
+    size: 14,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+
+  drawQuestionBlock(p2, 98, '4', 'Practice stacked Thai vowels and tones (e.g. thi, khuen, nam, pin):', 7);
+  drawQuestionBlock(p2, 360, '5', 'Show your solution steps or short answer below:', 8);
+
+  p2.drawText('Handwriting Studio Demo Worksheet  -  Page 2 / 2', {
+    x: A4_WIDTH_PT / 2 - 110,
+    y: 26,
+    size: 9,
+    font: fontRegular,
+    color: muted,
+  });
+
+  return pdfDoc.save({ useObjectStreams: true });
+}
+
+/**
+ * Loads an existing PDF untouched and overlays every OverlayBox's vector SVG handwriting
+ * paths onto its target pageIndex at exact PDF point coordinates.
+ */
+export async function exportOverlayToVectorPdf(
+  pdfBytes: Uint8Array,
+  boxes: OverlayBox[],
+  profile: HandwritingProfile,
+  humanizerSettings: HumanizerSettings
+): Promise<Uint8Array> {
+  const pdfLib = await loadPdfLib();
+  const { PDFDocument } = pdfLib;
+  const pdfDoc = await PDFDocument.load(pdfBytes);
+  const pages = pdfDoc.getPages();
+  const fallbackRgb = { r: 0.58, g: 0.64, b: 0.72 };
+  const wrappedPages = new Set<number>();
+
+  for (const box of boxes) {
+    if (box.pageIndex < 0 || box.pageIndex >= pages.length) continue;
+    if (!box.text.trim()) continue;
+
+    const page = pages[box.pageIndex];
+    if (!wrappedPages.has(box.pageIndex)) {
+      const qRef = pdfDoc.context.register(pdfDoc.context.flateStream('q\n'));
+      const QRef = pdfDoc.context.register(pdfDoc.context.flateStream('\nQ\n'));
+      page.node.wrapContentStreams(qRef, QRef);
+      wrappedPages.add(box.pageIndex);
+    }
+    const { height: pageHeightPt } = page.getSize();
+    const layout = layoutOverlayBox(box, profile, humanizerSettings);
+
+    const inkPaths: string[] = [];
+    const fallbackPaths: string[] = [];
+    for (const glyph of layout.glyphs) {
+      const target = glyph.isFallback ? fallbackPaths : inkPaths;
+      for (const svgPath of glyph.svgPaths) {
+        if (svgPath) target.push(svgPath);
+      }
+    }
+
+    drawCompactSvgPaths(pdfDoc, page, inkPaths, pageHeightPt, hexToRgbTuple(box.inkColor));
+    drawCompactSvgPaths(pdfDoc, page, fallbackPaths, pageHeightPt, fallbackRgb, 0.36);
+  }
+
+  return pdfDoc.save({ useObjectStreams: true });
 }
 
 export async function shareOrDownloadPdf(

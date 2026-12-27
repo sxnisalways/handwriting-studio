@@ -89,3 +89,31 @@ export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
   lineHeight: 28,
   snapToLines: true,
 };
+
+export type ProfileSource = 'mine' | 'demo';
+
+export type BackupReason = 'reset-all' | 'clear-pack' | 'import-json' | 'manual';
+
+export interface ProfileBackupSnapshot {
+  savedAt: string;
+  reason: BackupReason;
+  glyphCount: number;
+  profile: HandwritingProfile;
+}
+
+export type WriterMode = 'paper' | 'pdf-overlay';
+
+export interface OverlayBox {
+  id: string;
+  pageIndex: number; // 0-based
+  xPt: number;
+  yPt: number;
+  widthPt: number;
+  heightPt: number;
+  text: string;
+  fontSize: number;
+  lineHeight: number;
+  inkColor: string;
+  penWidth: number;
+}
+

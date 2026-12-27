@@ -6,17 +6,22 @@ import {
   A4_WIDTH_PT,
   layoutDocument,
 } from '../src/engine/layoutEngine';
-import { exportLayoutToVectorPdf } from '../src/engine/pdfExporter';
+import {
+  exportLayoutToVectorPdf,
+  exportOverlayToVectorPdf,
+  generateSampleWorksheetPdf,
+} from '../src/engine/pdfExporter';
 import { createSampleProfile } from '../src/engine/sampleStrokes';
 import { createEmptyProfile } from '../src/storage/profileDb';
 import {
   DEFAULT_HUMANIZER_SETTINGS,
   DEFAULT_WRITER_SETTINGS,
+  type OverlayBox,
   type PaperTemplate,
 } from '../src/types/handwriting';
 
 describe('layoutEngine & pdfExporter — multi-page A4 Vector PDF', () => {
-  it('paginates long Thai text into >= 2 pages and exports valid %PDF- bytes', async () => {
+  it('paginates long Thai text into >= 2 pages and exports compact valid %PDF- bytes (< 1 MB)', async () => {
     const profile = createSampleProfile();
     const layout = layoutDocument(
       SAMPLE_THAI_PARAGRAPH,
@@ -30,6 +35,8 @@ describe('layoutEngine & pdfExporter — multi-page A4 Vector PDF', () => {
 
     const pdfBytes = await exportLayoutToVectorPdf(layout, DEFAULT_WRITER_SETTINGS);
     expect(pdfBytes.byteLength).toBeGreaterThan(5000);
+    // TASK-002 AC-2: optimized 2-page sample Thai Vector PDF must stay < 1,000,000 bytes
+    expect(pdfBytes.byteLength).toBeLessThan(1_000_000);
 
     const header = new TextDecoder().decode(pdfBytes.slice(0, 5));
     expect(header).toBe('%PDF-');
@@ -78,5 +85,62 @@ describe('layoutEngine & pdfExporter — multi-page A4 Vector PDF', () => {
     expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe('%PDF-');
     const loaded = await PDFDocument.load(pdfBytes);
     expect(loaded.getPageCount()).toBe(1);
+  });
+
+  it('exportOverlayToVectorPdf preserves multi-page PDF count & dimensions and writes overlay strokes', async () => {
+    const worksheetBytes = await generateSampleWorksheetPdf();
+    expect(new TextDecoder().decode(worksheetBytes.slice(0, 5))).toBe('%PDF-');
+
+    const baseDoc = await PDFDocument.load(worksheetBytes);
+    expect(baseDoc.getPageCount()).toBe(2);
+
+    const profile = createSampleProfile();
+    const boxes: OverlayBox[] = [
+      {
+        id: 'box-p1',
+        pageIndex: 0,
+        xPt: 60,
+        yPt: 150,
+        widthPt: 460,
+        heightPt: 120,
+        text: 'คำตอบข้อ 1: วันนี้เรียนเรื่องสระบน สระล่าง และวรรณยุกต์ไทย ที่ ขึ้น น้ำ ปิ่น ฝุ่น',
+        fontSize: 16,
+        lineHeight: 28,
+        inkColor: '#1A3C8B',
+        penWidth: 1.15,
+      },
+      {
+        id: 'box-p2',
+        pageIndex: 1,
+        xPt: 60,
+        yPt: 130,
+        widthPt: 460,
+        heightPt: 140,
+        text: 'Page 2 Answer: Handwriting overlay vector test (123)',
+        fontSize: 16,
+        lineHeight: 28,
+        inkColor: '#C62828',
+        penWidth: 1.2,
+      },
+    ];
+
+    const overlaidBytes = await exportOverlayToVectorPdf(
+      worksheetBytes,
+      boxes,
+      profile,
+      DEFAULT_HUMANIZER_SETTINGS
+    );
+
+    expect(new TextDecoder().decode(overlaidBytes.slice(0, 5))).toBe('%PDF-');
+    expect(overlaidBytes.byteLength).toBeGreaterThan(worksheetBytes.byteLength);
+
+    const loaded = await PDFDocument.load(overlaidBytes);
+    expect(loaded.getPageCount()).toBe(2);
+    const p1Size = loaded.getPage(0).getSize();
+    const p2Size = loaded.getPage(1).getSize();
+    expect(p1Size.width).toBeCloseTo(A4_WIDTH_PT, 1);
+    expect(p1Size.height).toBeCloseTo(A4_HEIGHT_PT, 1);
+    expect(p2Size.width).toBeCloseTo(A4_WIDTH_PT, 1);
+    expect(p2Size.height).toBeCloseTo(A4_HEIGHT_PT, 1);
   });
 });
