@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+:root {
+  --surface-paper: #f7f5f0;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1ede4;
+  --ink-primary: #1a3c8b;
+  --ink-text: #1f2430;
+  --ink-muted: #5c6472;
+  --border-soft: #e2dcd0;
+  --accent-success: #166534;
+  --accent-warning: #9a3412;
+  --target-size: 36px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--surface-paper);
+  color: var(--ink-text);
+  font-family:
+    system-ui,
+    -apple-system,
+    "SF Pro Text",
+    "Sukhumvit Set",
+    "Thonburi",
+    "Noto Sans Thai",
+    "Leelawadee UI",
+    "Sarabun",
+    sans-serif;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+.touch-control {
+  min-block-size: var(--target-size);
+  min-inline-size: var(--target-size);
+}
+
+.tablist-scroll {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tablist-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.tab-button {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.tab-button[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  border-block-end: 3px solid var(--ink-primary);
+  border-radius: 2px;
+}
+
+.safe-header {
+  padding-top: max(0.65rem, env(safe-area-inset-top, 0px));
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+.safe-main {
+  padding-bottom: max(2rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+input[type="range"] {
+  accent-color: var(--ink-primary);
+}

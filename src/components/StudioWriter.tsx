@@ -1,0 +1,494 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  FileDown,
+  FileText,
+  Shuffle,
+} from 'lucide-react';
+import {
+  SAMPLE_THAI_PARAGRAPH,
+  findPackIdForChar,
+} from '../data/characterPacks';
+import { generateRandomSeed } from '../engine/humanizer';
+import { layoutDocument } from '../engine/layoutEngine';
+import { exportLayoutToVectorPdf, shareOrDownloadPdf } from '../engine/pdfExporter';
+import {
+  DEFAULT_HUMANIZER_SETTINGS,
+  DEFAULT_WRITER_SETTINGS,
+  INK_PRESETS,
+  type CharacterPackId,
+  type HandwritingProfile,
+  type HumanizerSettings,
+  type PaperTemplate,
+  type WriterSettings,
+} from '../types/handwriting';
+import { PagePreviewCanvas } from './PagePreviewCanvas';
+
+interface StudioWriterProps {
+  profile: HandwritingProfile;
+  onJumpToTrainChar: (packId: CharacterPackId, char: string) => void;
+}
+
+const PAPER_OPTIONS: { id: PaperTemplate; labelTh: string; labelEn: string }[] = [
+  { id: 'lined-cream', labelTh: 'มีเส้น (ครีม)', labelEn: 'Lined Cream' },
+  { id: 'lined-white', labelTh: 'มีเส้น (ขาว)', labelEn: 'Lined White' },
+  { id: 'grid', labelTh: 'ตารางกริด', labelEn: 'Grid A4' },
+  { id: 'blank', labelTh: 'กระดาษเปล่า', labelEn: 'Blank A4' },
+];
+
+export const StudioWriter: React.FC<StudioWriterProps> = ({
+  profile,
+  onJumpToTrainChar,
+}) => {
+  const [text, setText] = useState<string>(
+    'สวัสดีครับ ยินดีต้อนรับสู่ Handwriting Studio!\nกดปุ่ม "ใส่ข้อความตัวอย่างภาษาไทย" เพื่อทดสอบการตัดคำ จัดหน้าหลายหน้า และส่งออก Vector PDF สำหรับ GoodNotes ได้ทันที'
+  );
+  const [writerSettings, setWriterSettings] = useState<WriterSettings>(DEFAULT_WRITER_SETTINGS);
+  const [humanizerSettings, setHumanizerSettings] = useState<HumanizerSettings>(
+    DEFAULT_HUMANIZER_SETTINGS
+  );
+  const [currentPageIdx, setCurrentPageIdx] = useState<number>(0);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportStatus, setExportStatus] = useState<string>('');
+
+  const layout = useMemo(
+    () => layoutDocument(text, profile, writerSettings, humanizerSettings),
+    [text, profile, writerSettings, humanizerSettings]
+  );
+
+  const safePageIdx = Math.min(currentPageIdx, Math.max(0, layout.pageCount - 1));
+  const activePage = layout.pages[safePageIdx] ?? layout.pages[0];
+
+  const handleInsertSample = () => {
+    setText(SAMPLE_THAI_PARAGRAPH);
+    setCurrentPageIdx(0);
+    setExportStatus('');
+  };
+
+  const handleRerandomize = () => {
+    setHumanizerSettings((prev) => ({ ...prev, seed: generateRandomSeed() }));
+  };
+
+  const handleExportPdf = async () => {
+    setIsExporting(true);
+    setExportStatus('');
+    try {
+      const pdfBytes = await exportLayoutToVectorPdf(layout, writerSettings);
+      const outcome = await shareOrDownloadPdf(
+        pdfBytes,
+        `handwriting-studio-${layout.pageCount}p.pdf`
+      );
+      const kb = (pdfBytes.byteLength / 1024).toFixed(1);
+      setExportStatus(
+        outcome === 'shared'
+          ? `แชร์ Vector PDF สำเร็จ (${layout.pageCount} หน้า, ${kb} KB)`
+          : `ส่งออก Vector PDF สำเร็จ (${layout.pageCount} หน้า, ${kb} KB)`
+      );
+    } catch (err) {
+      setExportStatus(
+        `เกิดข้อผิดพลาดในการสร้าง PDF: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {/* Left: Text & Settings Panel */}
+      <section className="min-w-0 space-y-4 lg:col-span-5">
+        <div className="rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="writer-textarea" className="text-sm font-bold text-[#1F2430]">
+              ข้อความที่ต้องการเขียน (Text Input)
+            </label>
+            <button
+              type="button"
+              data-testid="insert-sample-text-btn"
+              onClick={handleInsertSample}
+              className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#1A3C8B]/30 bg-[#E8EEF9] px-3 py-1.5 text-xs font-semibold text-[#1A3C8B] transition hover:bg-[#DCE6F7]"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>ใส่ข้อความตัวอย่างภาษาไทย</span>
+            </button>
+          </div>
+
+          <textarea
+            id="writer-textarea"
+            data-testid="writer-textarea"
+            rows={7}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setCurrentPageIdx(0);
+            }}
+            placeholder="วางข้อความภาษาไทยหรือภาษาอังกฤษยาวๆ ที่นี่..."
+            className="w-full rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] p-3 text-sm leading-relaxed text-[#1F2430] outline-none transition focus:border-[#1A3C8B] focus:ring-2 focus:ring-[#1A3C8B]/15"
+          />
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C6472]">
+            <span>ความยาว: {Array.from(text).length} ตัวอักษร</span>
+            <span>รวม {layout.pageCount} หน้า A4 · {layout.totalGlyphs} glyphs</span>
+          </div>
+
+          {layout.missingChars.length > 0 && (
+            <div
+              data-testid="missing-chars-badge"
+              className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900"
+            >
+              <div className="mb-1.5 flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                <span>
+                  พบตัวอักษรที่ยังไม่ได้ฝึกเขียน ({layout.missingChars.length} ตัว) — แสดงด้วยเส้นสำรองชั่วคราว
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {layout.missingChars.slice(0, 24).map((ch) => {
+                  const packId = findPackIdForChar(ch);
+                  return packId ? (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => onJumpToTrainChar(packId, ch)}
+                      className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-100"
+                      title={`คลิกเพื่อไปฝึกเขียน "${ch}"`}
+                    >
+                      {ch}
+                    </button>
+                  ) : (
+                    <span
+                      key={ch}
+                      className="rounded-lg border border-amber-200 bg-white/70 px-2 py-0.5 font-medium"
+                    >
+                      {ch}
+                    </span>
+                  );
+                })}
+                {layout.missingChars.length > 24 && (
+                  <span className="self-center text-amber-700">
+                    +{layout.missingChars.length - 24} ตัว
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Paper & Pen Settings */}
+        <div className="space-y-4 rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
+          <div>
+            <h3 className="mb-2 text-sm font-bold text-[#1F2430]">
+              กระดาษและปากกา (GoodNotes Paper & Pen)
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
+              {PAPER_OPTIONS.map((opt) => {
+                const active = writerSettings.paperTemplate === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      setWriterSettings((prev) => ({ ...prev, paperTemplate: opt.id }))
+                    }
+                    className={`touch-control rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                      active
+                        ? 'border-[#1A3C8B] bg-[#E8EEF9] text-[#1A3C8B]'
+                        : 'border-[#E2DCD0] bg-[#FAF8F3] text-[#1F2430] hover:bg-[#F1EDE4]'
+                    }`}
+                  >
+                    <div>{opt.labelTh}</div>
+                    <div className="font-normal text-[#5C6472]">{opt.labelEn}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#1F2430]">สีหมึก (Ink Color)</span>
+            <div className="flex items-center gap-2">
+              {INK_PRESETS.map((preset) => {
+                const active = writerSettings.inkColor === preset.color;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setWriterSettings((prev) => ({ ...prev, inkColor: preset.color }))
+                    }
+                    aria-label={`Ink ${preset.labelEn}`}
+                    className={`touch-control inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? 'border-[#1A3C8B] bg-[#E8EEF9] text-[#1A3C8B]'
+                        : 'border-[#D8D0C0] bg-white text-[#1F2430]'
+                    }`}
+                  >
+                    <span
+                      className="h-3.5 w-3.5 rounded-full border border-black/15"
+                      style={{ backgroundColor: preset.color }}
+                    />
+                    <span>{preset.labelTh}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>ขนาดปากกา</span>
+                <span className="text-[#1A3C8B]">{writerSettings.penWidth.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.6}
+                max={2.4}
+                step={0.05}
+                value={writerSettings.penWidth}
+                onChange={(e) =>
+                  setWriterSettings((prev) => ({ ...prev, penWidth: Number(e.target.value) }))
+                }
+                className="w-full"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>ขนาดตัวอักษร</span>
+                <span className="text-[#1A3C8B]">{writerSettings.fontSize} pt</span>
+              </div>
+              <input
+                type="range"
+                min={12}
+                max={28}
+                step={1}
+                value={writerSettings.fontSize}
+                onChange={(e) =>
+                  setWriterSettings((prev) => ({ ...prev, fontSize: Number(e.target.value) }))
+                }
+                className="w-full"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>ระยะบรรทัด</span>
+                <span className="text-[#1A3C8B]">{writerSettings.lineHeight} pt</span>
+              </div>
+              <input
+                type="range"
+                min={20}
+                max={42}
+                step={1}
+                value={writerSettings.lineHeight}
+                onChange={(e) =>
+                  setWriterSettings((prev) => ({ ...prev, lineHeight: Number(e.target.value) }))
+                }
+                className="w-full"
+              />
+            </label>
+          </div>
+
+          <label className="touch-control flex cursor-pointer items-center justify-between rounded-xl border border-[#E2DCD0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430]">
+            <span>ชิดเส้นบรรทัดอัตโนมัติ (Snap to Paper Lines)</span>
+            <input
+              type="checkbox"
+              checked={writerSettings.snapToLines}
+              onChange={(e) =>
+                setWriterSettings((prev) => ({ ...prev, snapToLines: e.target.checked }))
+              }
+              className="h-4 w-4 accent-[#1A3C8B]"
+            />
+          </label>
+        </div>
+
+        {/* Humanizer Controls */}
+        <div className="space-y-3 rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[#1F2430]">
+                ความธรรมชาติลายมือ (Humanizer)
+              </h3>
+              <p className="text-[11px] text-[#5C6472]">Seed: #{humanizerSettings.seed}</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRerandomize}
+              className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-1.5 text-xs font-semibold text-[#1F2430] transition hover:bg-[#F1EDE4]"
+            >
+              <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>สุ่มใหม่ (Re-randomize)</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>สุ่มขนาด (Size Jitter)</span>
+                <span className="text-[#1A3C8B]">{humanizerSettings.sizeJitter}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={10}
+                step={0.5}
+                value={humanizerSettings.sizeJitter}
+                onChange={(e) =>
+                  setHumanizerSettings((prev) => ({ ...prev, sizeJitter: Number(e.target.value) }))
+                }
+                className="w-full"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>สุ่มความเอียง (Tilt Jitter)</span>
+                <span className="text-[#1A3C8B]">{humanizerSettings.tiltJitter}°</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={5}
+                step={0.25}
+                value={humanizerSettings.tiltJitter}
+                onChange={(e) =>
+                  setHumanizerSettings((prev) => ({ ...prev, tiltJitter: Number(e.target.value) }))
+                }
+                className="w-full"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>สุ่มช่องไฟ (Spacing Jitter)</span>
+                <span className="text-[#1A3C8B]">{humanizerSettings.spacingJitter}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={12}
+                step={0.5}
+                value={humanizerSettings.spacingJitter}
+                onChange={(e) =>
+                  setHumanizerSettings((prev) => ({
+                    ...prev,
+                    spacingJitter: Number(e.target.value),
+                  }))
+                }
+                className="w-full"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs">
+              <div className="flex justify-between font-medium">
+                <span>คลื่นบรรทัด (Baseline Drift)</span>
+                <span className="text-[#1A3C8B]">{humanizerSettings.baselineDrift}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={humanizerSettings.baselineDrift}
+                onChange={(e) =>
+                  setHumanizerSettings((prev) => ({
+                    ...prev,
+                    baselineDrift: Number(e.target.value),
+                  }))
+                }
+                className="w-full"
+              />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      {/* Right: Multi-Page A4 Preview & PDF Export */}
+      <section className="min-w-0 space-y-3 lg:col-span-7">
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#E2DCD0] bg-white p-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="prev-page-btn"
+              onClick={() => setCurrentPageIdx((prev) => Math.max(0, prev - 1))}
+              disabled={safePageIdx === 0}
+              aria-label="Previous page"
+              className="touch-control inline-flex items-center justify-center rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-2.5 py-1.5 text-[#1F2430] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <span
+              data-testid="page-indicator"
+              data-page-count={layout.pageCount}
+              data-current-page={safePageIdx + 1}
+              className="min-w-[92px] text-center text-sm font-bold text-[#1F2430]"
+            >
+              หน้า {safePageIdx + 1} / {layout.pageCount}
+            </span>
+
+            <button
+              type="button"
+              data-testid="next-page-btn"
+              onClick={() =>
+                setCurrentPageIdx((prev) => Math.min(layout.pageCount - 1, prev + 1))
+              }
+              disabled={safePageIdx >= layout.pageCount - 1}
+              aria-label="Next page"
+              className="touch-control inline-flex items-center justify-center rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-2.5 py-1.5 text-[#1F2430] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            {layout.pageCount > 1 && (
+              <div className="flex flex-wrap items-center gap-1 pl-1">
+                {layout.pages.map((p) => (
+                  <button
+                    key={p.pageIndex}
+                    type="button"
+                    onClick={() => setCurrentPageIdx(p.pageIndex)}
+                    className={`h-7 min-w-7 rounded-lg px-2 text-xs font-semibold transition ${
+                      p.pageIndex === safePageIdx
+                        ? 'bg-[#1A3C8B] text-white'
+                        : 'bg-[#F1EDE4] text-[#5C6472] hover:bg-[#E5DFD2]'
+                    }`}
+                  >
+                    {p.pageNumber}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="export-pdf-btn"
+            disabled={isExporting}
+            onClick={handleExportPdf}
+            className="touch-control inline-flex items-center justify-center gap-2 rounded-xl bg-[#1A3C8B] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#153173] active:scale-[0.98] disabled:opacity-60"
+          >
+            <FileDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{isExporting ? 'กำลังสร้าง PDF...' : 'ส่งออก Vector PDF'}</span>
+          </button>
+        </div>
+
+        {exportStatus && (
+          <div
+            role="status"
+            data-testid="export-status"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900"
+          >
+            {exportStatus}
+          </div>
+        )}
+
+        <div className="rounded-2xl border border-[#E2DCD0] bg-[#EAE5DA] p-3 shadow-inner sm:p-4">
+          <PagePreviewCanvas page={activePage} writerSettings={writerSettings} />
+        </div>
+      </section>
+    </div>
+  );
+};

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Handwriting Studio Icon">
+  <rect width="512" height="512" rx="112" fill="#1A3C8B"/>
+  <rect x="64" y="64" width="384" height="384" rx="56" fill="#FBF8F1"/>
+  <line x1="96" y1="184" x2="416" y2="184" stroke="#B7C8E2" stroke-width="5"/>
+  <line x1="96" y1="256" x2="416" y2="256" stroke="#B7C8E2" stroke-width="5"/>
+  <line x1="96" y1="328" x2="416" y2="328" stroke="#D9A7A7" stroke-width="6"/>
+  <path d="M168 326 C168 256 172 198 206 184 C236 172 268 188 272 222 C276 254 274 294 274 326 M168 252 C192 232 224 226 244 236" fill="none" stroke="#1A3C8B" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M318 292 L378 154 L402 164 L342 302 L314 326 Z" fill="#1A3C8B"/>
+  <circle cx="386" cy="146" r="14" fill="#C62828"/>
+</svg>
