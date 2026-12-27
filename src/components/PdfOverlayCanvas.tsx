@@ -2,10 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { A4_HEIGHT_PT, A4_WIDTH_PT, layoutOverlayBox } from '../engine/layoutEngine';
 import { renderPdfPageToCanvas } from '../engine/pdfRenderer';
-import type {
-  HandwritingProfile,
-  HumanizerSettings,
-  OverlayBox,
+import {
+  getPenPresetConfig,
+  type HandwritingProfile,
+  type HumanizerSettings,
+  type OverlayBox,
 } from '../types/handwriting';
 
 interface PdfOverlayCanvasProps {
@@ -222,6 +223,7 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
             {pageBoxes.map((box) => {
               const layout = boxLayouts.get(box.id);
               if (!layout || layout.glyphs.length === 0) return null;
+              const boxOpacity = getPenPresetConfig(box.penPreset).opacity;
               return (
                 <g key={box.id}>
                   {layout.glyphs.map((glyph, gIdx) =>
@@ -230,7 +232,7 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
                         key={`${gIdx}-${pIdx}`}
                         d={d}
                         fill={glyph.isFallback ? '#94A3B8' : box.inkColor}
-                        fillOpacity={glyph.isFallback ? 0.36 : 0.96}
+                        fillOpacity={glyph.isFallback ? 0.36 : boxOpacity}
                       />
                     ))
                   )}

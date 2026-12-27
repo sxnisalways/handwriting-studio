@@ -1,17 +1,23 @@
 import { COMBINING_MARKS, NIKHAHIT } from '../data/characterPacks';
-import type {
-  GlyphVariation,
-  HandwritingProfile,
-  HumanizerSettings,
-  OverlayBox,
-  PaperTemplate,
-  StrokePoint,
-  WriterSettings,
+import {
+  DEFAULT_HUMANIZER_SETTINGS,
+  type GlyphVariation,
+  type HandwritingProfile,
+  type HumanizerSettings,
+  type OverlayBox,
+  type PaperTemplate,
+  type PenPreset,
+  type StrokePoint,
+  type WriterSettings,
 } from '../types/handwriting';
 import {
+  SlantMomentumTracker,
   VariationPicker,
+  applyMicroMorph,
+  clamp,
   computeBaselineDrift,
   computeGlyphJitter,
+  computeMarginAndSlopeDrift,
   createSeededRng,
 } from './humanizer';
 import {
@@ -21,6 +27,7 @@ import {
   renderStrokeOutline,
 } from './strokeUtils';
 import {
+  getOpticalKerning,
   shapeCluster,
   wrapParagraphClusters,
   type GlyphMetrics,
@@ -226,12 +233,19 @@ function buildSvgPathsForVariation(
   penWidthPt: number,
   sizeScale: number,
   rotationDeg: number,
-  role: RenderedGlyphPlacement['role']
+  role: RenderedGlyphPlacement['role'],
+  penPreset?: PenPreset,
+  microMorphSeed?: number,
+  microMorphPercent?: number
 ): string[] {
   const pivotX = variation.bounds.minX + variation.bounds.width * 0.5;
   const pivotY = variation.bounds.minY + variation.bounds.height * 0.5;
+  const morphedStrokes =
+    microMorphSeed !== undefined
+      ? applyMicroMorph(variation.strokes, microMorphSeed, microMorphPercent)
+      : variation.strokes;
   const transformed = transformPointsToPage(
-    variation.strokes,
+    morphedStrokes,
     originXPt,
     baselineYPt,
     xHeightPt,
@@ -249,7 +263,7 @@ function buildSvgPathsForVariation(
 
   const paths: string[] = [];
   for (const stroke of transformed) {
-    const outline = renderStrokeOutline(stroke, strokeSize);
+    const outline = renderStrokeOutline(stroke, strokeSize, penPreset);
     const svgPath = getSvgPathFromStroke(outline);
     if (svgPath) {
       paths.push(svgPath);
@@ -295,7 +309,12 @@ export function layoutDocument(
 ): LayoutDocumentResult {
   const rng = createSeededRng(humanizerSettings.seed);
   const picker = new VariationPicker();
+  const slantTracker = new SlantMomentumTracker();
   const missingSet = new Set<string>();
+  const kerningEnabled =
+    humanizerSettings.opticalKerning ?? DEFAULT_HUMANIZER_SETTINGS.opticalKerning ?? true;
+  const microMorphPercent =
+    humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
 
   // Visual x-height scales comfortably with writer fontSize (default 18 -> ~10.8pt x-height)
   const xHeightPt = Math.max(6, writerSettings.fontSize * 0.6);
@@ -320,6 +339,8 @@ export function layoutDocument(
 
   const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
   const measureCluster = (cluster: ThaiCluster) => shapeCluster(cluster, metricsGetter).advanceWidth;
+  const clusterKerning = (prev: ThaiCluster, next: ThaiCluster) =>
+    getOpticalKerning(prev.base, next.base, kerningEnabled);
 
   const pages: LayoutPage[] = [];
   let currentPage: LayoutPage = {
@@ -355,33 +376,46 @@ export function layoutDocument(
     const paragraph = paragraphs[pIdx];
 
     if (paragraph.trim().length === 0) {
+      slantTracker.decayLineBreak();
       advanceLine();
       continue;
     }
 
-    const wrappedLines = wrapParagraphClusters(paragraph, maxWidthXHeight, measureCluster);
+    const wrappedLines = wrapParagraphClusters(
+      paragraph,
+      maxWidthXHeight,
+      measureCluster,
+      clusterKerning
+    );
 
     for (const clusters of wrappedLines) {
+      slantTracker.decayLineBreak();
       const linePhase = rng() * Math.PI * 2;
       const lineFreq = 0.8 + rng() * 0.9;
-      let cursorXPt = PAGE_MARGIN_LEFT_PT;
+      const marginDrift = computeMarginAndSlopeDrift(rng, humanizerSettings.marginDrift);
+      const lineStartXPt = PAGE_MARGIN_LEFT_PT + marginDrift.leftMarginOffsetPt;
+      let cursorXPt = lineStartXPt;
       const placedGlyphs: RenderedGlyphPlacement[] = [];
 
-      for (const cluster of clusters) {
+      for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
+        const cluster = clusters[cIdx];
         if (cluster.base === ' ' || cluster.base === '\t') {
+          slantTracker.decaySpace();
           const jitter = computeGlyphJitter(rng, humanizerSettings);
           const spaceAdv = (cluster.base === '\t' ? 1.4 : 0.44) * xHeightPt * jitter.spacingScale;
           cursorXPt += spaceAdv;
           continue;
         }
 
-        const xRatio = (cursorXPt - PAGE_MARGIN_LEFT_PT) / CONTENT_WIDTH_PT;
+        const xRatio = clamp((cursorXPt - lineStartXPt) / CONTENT_WIDTH_PT, 0, 1);
         const driftPt =
           computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
           xHeightPt;
-        const glyphBaselinePt = currentBaselinePt + driftPt;
+        const slopePt = xRatio * marginDrift.lineSlopeEndPt;
+        const glyphBaselinePt = currentBaselinePt + driftPt + slopePt;
 
-        const jitter = computeGlyphJitter(rng, humanizerSettings);
+        const jitter = computeGlyphJitter(rng, humanizerSettings, slantTracker);
+        const baseMorphSeed = Math.floor(rng() * 0xffffffff);
         const baseResolved = resolveVariationForChar(cluster.base, profile, picker, rng);
 
         // Build per-cluster metric lookup using the chosen variations so marks stay tightly aligned
@@ -417,7 +451,10 @@ export function layoutDocument(
           penWidthPt,
           jitter.sizeScale,
           jitter.rotationDeg,
-          'base'
+          'base',
+          writerSettings.penPreset,
+          baseMorphSeed,
+          microMorphPercent
         );
 
         placedGlyphs.push({
@@ -436,6 +473,7 @@ export function layoutDocument(
         for (const mark of shaped.marks) {
           const markResolved =
             chosenMarks.get(mark.char) ?? resolveVariationForChar(mark.char, profile, picker, rng);
+          const markMorphSeed = Math.floor(rng() * 0xffffffff);
           const markXPt = cursorXPt + mark.dx * xHeightPt;
           const markBaselinePt = glyphBaselinePt + mark.dy * xHeightPt;
           const markTilt =
@@ -450,7 +488,10 @@ export function layoutDocument(
             penWidthPt,
             jitter.sizeScale,
             markTilt,
-            mark.role
+            mark.role,
+            writerSettings.penPreset,
+            markMorphSeed,
+            microMorphPercent
           );
           placedGlyphs.push({
             char: mark.char,
@@ -467,7 +508,13 @@ export function layoutDocument(
         }
 
         const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
-        const advancePt = isCombiningOnly ? 0 : shaped.advanceWidth * xHeightPt * jitter.spacingScale;
+        const nextCluster = cIdx < clusters.length - 1 ? clusters[cIdx + 1] : undefined;
+        const kernPt = nextCluster
+          ? getOpticalKerning(cluster.base, nextCluster.base, kerningEnabled) * xHeightPt
+          : 0;
+        const advancePt = isCombiningOnly
+          ? 0
+          : Math.max(0.05 * xHeightPt, shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt);
         cursorXPt += advancePt;
       }
 
@@ -525,18 +572,27 @@ export function layoutOverlayBox(
   }
   const rng = createSeededRng(boxHash >>> 0);
   const picker = new VariationPicker();
+  const slantTracker = new SlantMomentumTracker();
   const missingSet = new Set<string>();
+  const kerningEnabled =
+    humanizerSettings.opticalKerning ?? DEFAULT_HUMANIZER_SETTINGS.opticalKerning ?? true;
+  const microMorphPercent =
+    humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
 
   const xHeightPt = Math.max(5.5, box.fontSize * 0.6);
   const penWidthPt = Math.max(0.55, box.penWidth * (box.fontSize / 16));
   const innerWidthPt = Math.max(24, box.widthPt - OVERLAY_BOX_PADDING_X_PT * 2);
   const maxWidthXHeight = innerWidthPt / xHeightPt;
   const lineStepPt = Math.max(box.fontSize * 1.15, box.lineHeight);
+  const minBaselinePt = box.yPt + OVERLAY_BOX_PADDING_TOP_PT + xHeightPt;
   const firstBaselinePt = box.yPt + OVERLAY_BOX_PADDING_TOP_PT + xHeightPt * 1.45;
   const maxBaselinePt = box.yPt + box.heightPt - OVERLAY_BOX_PADDING_BOTTOM_PT;
+  const maxLeftShiftPt = Math.min(2.5, Math.max(0, OVERLAY_BOX_PADDING_X_PT - 2));
 
   const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
   const measureCluster = (cluster: ThaiCluster) => shapeCluster(cluster, metricsGetter).advanceWidth;
+  const clusterKerning = (prev: ThaiCluster, next: ThaiCluster) =>
+    getOpticalKerning(prev.base, next.base, kerningEnabled);
 
   const placedGlyphs: RenderedGlyphPlacement[] = [];
   const paragraphs = box.text.replace(/\r\n/g, '\n').split('\n');
@@ -546,37 +602,59 @@ export function layoutOverlayBox(
 
   for (const paragraph of paragraphs) {
     if (paragraph.trim().length === 0) {
+      slantTracker.decayLineBreak();
       currentBaselinePt += lineStepPt;
       lineCount += 1;
       continue;
     }
 
-    const wrappedLines = wrapParagraphClusters(paragraph, maxWidthXHeight, measureCluster);
+    const wrappedLines = wrapParagraphClusters(
+      paragraph,
+      maxWidthXHeight,
+      measureCluster,
+      clusterKerning
+    );
 
     for (const clusters of wrappedLines) {
+      slantTracker.decayLineBreak();
       lineCount += 1;
-      if (currentBaselinePt > maxBaselinePt + 1) {
+      const isLineOverflow = currentBaselinePt > maxBaselinePt + 1;
+      if (isLineOverflow) {
         overflowed = true;
       }
 
       const linePhase = rng() * Math.PI * 2;
       const lineFreq = 0.8 + rng() * 0.9;
-      let cursorXPt = box.xPt + OVERLAY_BOX_PADDING_X_PT;
+      const marginDrift = computeMarginAndSlopeDrift(rng, humanizerSettings.marginDrift);
+      const clampedLeftOffsetPt = clamp(
+        marginDrift.leftMarginOffsetPt,
+        -maxLeftShiftPt,
+        maxLeftShiftPt
+      );
+      const lineStartXPt = box.xPt + OVERLAY_BOX_PADDING_X_PT + clampedLeftOffsetPt;
+      let cursorXPt = lineStartXPt;
 
-      for (const cluster of clusters) {
+      for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
+        const cluster = clusters[cIdx];
         if (cluster.base === ' ' || cluster.base === '\t') {
+          slantTracker.decaySpace();
           const jitter = computeGlyphJitter(rng, humanizerSettings);
           cursorXPt += (cluster.base === '\t' ? 1.4 : 0.44) * xHeightPt * jitter.spacingScale;
           continue;
         }
 
-        const xRatio = (cursorXPt - (box.xPt + OVERLAY_BOX_PADDING_X_PT)) / innerWidthPt;
+        const xRatio = clamp((cursorXPt - lineStartXPt) / innerWidthPt, 0, 1);
         const driftPt =
           computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
           xHeightPt;
-        const glyphBaselinePt = currentBaselinePt + driftPt;
+        const slopePt = xRatio * marginDrift.lineSlopeEndPt;
+        const rawGlyphBaselinePt = currentBaselinePt + driftPt + slopePt;
+        const glyphBaselinePt = isLineOverflow
+          ? rawGlyphBaselinePt
+          : clamp(rawGlyphBaselinePt, minBaselinePt, Math.max(minBaselinePt, maxBaselinePt));
 
-        const jitter = computeGlyphJitter(rng, humanizerSettings);
+        const jitter = computeGlyphJitter(rng, humanizerSettings, slantTracker);
+        const baseMorphSeed = Math.floor(rng() * 0xffffffff);
         const baseResolved = resolveVariationForChar(cluster.base, profile, picker, rng);
 
         const chosenMarks = new Map<
@@ -620,7 +698,10 @@ export function layoutOverlayBox(
           penWidthPt,
           jitter.sizeScale,
           jitter.rotationDeg,
-          'base'
+          'base',
+          box.penPreset,
+          baseMorphSeed,
+          microMorphPercent
         );
 
         placedGlyphs.push({
@@ -638,6 +719,7 @@ export function layoutOverlayBox(
         for (const mark of shaped.marks) {
           const markResolved =
             chosenMarks.get(mark.char) ?? resolveVariationForChar(mark.char, profile, picker, rng);
+          const markMorphSeed = Math.floor(rng() * 0xffffffff);
           const markXPt = cursorXPt + mark.dx * xHeightPt;
           const markBaselinePt = glyphBaselinePt + mark.dy * xHeightPt;
           const markTilt =
@@ -650,7 +732,10 @@ export function layoutOverlayBox(
             penWidthPt,
             jitter.sizeScale,
             markTilt,
-            mark.role
+            mark.role,
+            box.penPreset,
+            markMorphSeed,
+            microMorphPercent
           );
           placedGlyphs.push({
             char: mark.char,
@@ -666,7 +751,13 @@ export function layoutOverlayBox(
         }
 
         const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
-        cursorXPt += isCombiningOnly ? 0 : shaped.advanceWidth * xHeightPt * jitter.spacingScale;
+        const nextCluster = cIdx < clusters.length - 1 ? clusters[cIdx + 1] : undefined;
+        const kernPt = nextCluster
+          ? getOpticalKerning(cluster.base, nextCluster.base, kerningEnabled) * xHeightPt
+          : 0;
+        cursorXPt += isCombiningOnly
+          ? 0
+          : Math.max(0.05 * xHeightPt, shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt);
       }
 
       currentBaselinePt += lineStepPt;

@@ -18,6 +18,7 @@ export const THAI_VOWELS_AND_MARKS = [
 export const DIGITS_AND_PUNCTUATION = [
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
   '.', ',', '(', ')', '-', '/', ':', '?',
+  '!', '"', "'", '%', '+', '=', '&', 'ฯ', '฿',
 ];
 
 export const ENGLISH_LETTERS = [
@@ -46,7 +47,7 @@ export const CHARACTER_PACKS: CharacterPack[] = [
   },
   {
     id: 'digits-punctuation',
-    labelTh: 'ตัวเลขและเครื่องหมาย (18)',
+    labelTh: 'ตัวเลขและเครื่องหมาย (27)',
     labelEn: 'Digits & Punct',
     shortLabelTh: 'ตัวเลข/สัญลักษณ์',
     chars: DIGITS_AND_PUNCTUATION,

@@ -50,12 +50,74 @@ export interface InkPreset {
   color: string;
 }
 
+export type PenPreset = 'ballpen' | 'fountain' | 'pencil';
+
+export interface PenPresetConfig {
+  id: PenPreset;
+  labelTh: string;
+  labelEn: string;
+  simulatePressure: boolean;
+  thinning: number;
+  smoothing: number;
+  streamline: number;
+  startTaper: number;
+  endTaper: number;
+  opacity: number;
+}
+
+export const PEN_PRESETS: PenPresetConfig[] = [
+  {
+    id: 'ballpen',
+    labelTh: 'ปากกาลูกลื่น',
+    labelEn: 'Ball Pen',
+    simulatePressure: false,
+    thinning: 0.05,
+    smoothing: 0.5,
+    streamline: 0.45,
+    startTaper: 0,
+    endTaper: 0,
+    opacity: 1.0,
+  },
+  {
+    id: 'fountain',
+    labelTh: 'ปากกาหมึกซึม',
+    labelEn: 'Fountain',
+    simulatePressure: true,
+    thinning: 0.42,
+    smoothing: 0.55,
+    streamline: 0.48,
+    startTaper: 0.7,
+    endTaper: 0.9,
+    opacity: 1.0,
+  },
+  {
+    id: 'pencil',
+    labelTh: 'ดินสอ',
+    labelEn: 'Pencil',
+    simulatePressure: false,
+    thinning: 0.16,
+    smoothing: 0.48,
+    streamline: 0.42,
+    startTaper: 0,
+    endTaper: 0,
+    opacity: 0.84,
+  },
+];
+
+export function getPenPresetConfig(preset?: PenPreset): PenPresetConfig {
+  return PEN_PRESETS.find((p) => p.id === preset) ?? PEN_PRESETS[0];
+}
+
 export interface HumanizerSettings {
   seed: number;
   sizeJitter: number; // 0..10 (%)
   tiltJitter: number; // 0..5 (deg)
   spacingJitter: number; // 0..12 (%)
   baselineDrift: number; // 0..100 (%)
+  microMorph?: number; // 0..100, default 35
+  slantMomentum?: number; // 0..100, default 55
+  marginDrift?: number; // 0..100, default 30
+  opticalKerning?: boolean; // default true
 }
 
 export interface WriterSettings {
@@ -65,6 +127,7 @@ export interface WriterSettings {
   fontSize: number;
   lineHeight: number;
   snapToLines: boolean;
+  penPreset?: PenPreset; // default 'ballpen'
 }
 
 export const INK_PRESETS: InkPreset[] = [
@@ -79,6 +142,10 @@ export const DEFAULT_HUMANIZER_SETTINGS: HumanizerSettings = {
   tiltJitter: 2,
   spacingJitter: 6,
   baselineDrift: 35,
+  microMorph: 35,
+  slantMomentum: 55,
+  marginDrift: 30,
+  opticalKerning: true,
 };
 
 export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
@@ -88,6 +155,7 @@ export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
   fontSize: 18,
   lineHeight: 28,
   snapToLines: true,
+  penPreset: 'ballpen',
 };
 
 export type ProfileSource = 'mine' | 'demo';
@@ -115,5 +183,6 @@ export interface OverlayBox {
   lineHeight: number;
   inkColor: string;
   penWidth: number;
+  penPreset?: PenPreset;
 }
 

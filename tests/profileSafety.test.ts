@@ -102,4 +102,42 @@ describe('profileDb — non-destructive safety & auto-snapshot backup/restore', 
     await clearBackupSnapshot();
     expect(await loadBackupSnapshot()).toBeNull();
   });
+
+  it('preserves all 136 legacy v1 characters verbatim while exposing 9 new empty punctuation slots (AC-1)', async () => {
+    const { ALL_PACK_CHARS, DIGITS_AND_PUNCTUATION } = await import('../src/data/characterPacks');
+    const { exportProfileJson, importProfileJson } = await import('../src/storage/profileDb');
+
+    const newPunct = ['!', '"', "'", '%', '+', '=', '&', 'ฯ', '฿'];
+    expect(DIGITS_AND_PUNCTUATION).toHaveLength(27);
+    expect(ALL_PACK_CHARS).toHaveLength(145);
+    expect(DIGITS_AND_PUNCTUATION.slice(-9)).toEqual(newPunct);
+
+    const legacyChars = ALL_PACK_CHARS.filter((ch) => !newPunct.includes(ch));
+    expect(legacyChars).toHaveLength(136);
+
+    const legacyProfile = makeMiniProfile(legacyChars, 'legacy-136-v1');
+    const json = exportProfileJson(legacyProfile);
+    const parsed = importProfileJson(json);
+
+    expect(parsed.version).toBe(1);
+    expect(parsed.id).toBe('legacy-136-v1');
+    expect(countSavedGlyphs(parsed)).toBe(136);
+
+    for (const ch of legacyChars) {
+      expect(parsed.glyphs[ch]).toHaveLength(1);
+      expect(parsed.glyphs[ch][0].strokes).toEqual(legacyProfile.glyphs[ch][0].strokes);
+    }
+
+    for (const ch of newPunct) {
+      expect(parsed.glyphs[ch]).toBeUndefined();
+    }
+
+    // Also verify saving/reloading through profileDb preserves all 136 verbatim
+    await saveProfile(parsed);
+    const reloaded = await loadProfile();
+    expect(countSavedGlyphs(reloaded)).toBe(136);
+    for (const ch of newPunct) {
+      expect(reloaded.glyphs[ch]).toBeUndefined();
+    }
+  });
 });

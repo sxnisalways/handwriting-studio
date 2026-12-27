@@ -5,6 +5,7 @@ import {
   SARA_AA,
   SARA_AM,
   TALL_ASCENDER_CONSONANTS,
+  THAI_CONSONANTS,
   TONE_AND_TOP_MARKS,
   UPPER_VOWELS,
 } from '../data/characterPacks';
@@ -16,6 +17,38 @@ export const UPPER_VOWEL_BASE_GAP = 0.08;
 export const TONE_BASE_GAP = 0.14;
 export const TONE_STACK_GAP = 0.12;
 export const LOWER_VOWEL_BASE_GAP = 0.08;
+
+export const THAI_LEADING_VOWELS = new Set(['เ', 'แ', 'โ', 'ใ', 'ไ']);
+const THAI_CONSONANTS_SET = new Set(THAI_CONSONANTS);
+export const OPENING_KERNING_CHARS = new Set(['(', '"']);
+export const CLOSING_PUNCT_KERNING_CHARS = new Set(['.', ',', '!', '?', ')']);
+
+/**
+ * Optical kerning adjustment in x-height units (negative tightens visual gap).
+ * - After Thai leading vowels (เ แ โ ใ ไ) before consonants
+ * - After opening brackets/quotes ( ( " )
+ * - Before narrow closing punctuation ( . , ! ? ) )
+ */
+export function getOpticalKerning(
+  prevBase: string,
+  nextBase: string,
+  enabled = true
+): number {
+  if (!enabled || !prevBase || !nextBase) return 0;
+  if (prevBase === ' ' || prevBase === '\t' || prevBase === '\n') return 0;
+  if (nextBase === ' ' || nextBase === '\t' || nextBase === '\n') return 0;
+
+  if (THAI_LEADING_VOWELS.has(prevBase) && THAI_CONSONANTS_SET.has(nextBase)) {
+    return -0.085;
+  }
+  if (OPENING_KERNING_CHARS.has(prevBase)) {
+    return -0.06;
+  }
+  if (CLOSING_PUNCT_KERNING_CHARS.has(nextBase)) {
+    return -0.055;
+  }
+  return 0;
+}
 
 export interface GlyphMetrics {
   bounds: StrokeBounds;
@@ -327,7 +360,8 @@ export function segmentThaiWords(text: string): string[] {
 export function wrapParagraphClusters(
   paragraph: string,
   maxWidthXHeight: number,
-  measureCluster: (cluster: ThaiCluster) => number
+  measureCluster: (cluster: ThaiCluster) => number,
+  getKerning?: (prev: ThaiCluster, next: ThaiCluster) => number
 ): ThaiCluster[][] {
   if (!paragraph) return [[]];
 
@@ -349,17 +383,27 @@ export function wrapParagraphClusters(
   for (const word of words) {
     const isWhitespace = /^\s+$/.test(word);
     const wordClusters = clusterThaiText(word);
-    const clusterWidths = wordClusters.map((cluster) => measureCluster(cluster));
+    const clusterWidths = wordClusters.map((cluster, idx) => {
+      const baseW = measureCluster(cluster);
+      if (getKerning && idx < wordClusters.length - 1) {
+        return Math.max(0.05, baseW + getKerning(cluster, wordClusters[idx + 1]));
+      }
+      return baseW;
+    });
     const wordWidth = clusterWidths.reduce((sum, w) => sum + w, 0);
+    const joinKern =
+      getKerning && currentLine.length > 0 && wordClusters.length > 0
+        ? getKerning(currentLine[currentLine.length - 1], wordClusters[0])
+        : 0;
 
     // Strip leading whitespace on a fresh wrapped line
     if (currentLine.length === 0 && isWhitespace) {
       continue;
     }
 
-    if (currentWidth + wordWidth <= safeMaxWidth) {
+    if (currentWidth + joinKern + wordWidth <= safeMaxWidth) {
       currentLine.push(...wordClusters);
-      currentWidth += wordWidth;
+      currentWidth += joinKern + wordWidth;
       continue;
     }
 

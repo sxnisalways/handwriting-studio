@@ -1,4 +1,8 @@
-import type { HumanizerSettings } from '../types/handwriting';
+import {
+  DEFAULT_HUMANIZER_SETTINGS,
+  type HumanizerSettings,
+  type StrokePoint,
+} from '../types/handwriting';
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -65,18 +69,142 @@ export interface GlyphJitter {
   spacingScale: number;
 }
 
+export const MAX_MICRO_MORPH_XHEIGHT_RATIO = 0.025; // ±2.5% of x-height at 100
+export const MAX_SLANT_MOMENTUM_ALPHA = 0.78;
+export const MAX_MARGIN_WANDER_PT = 2.5;
+export const MAX_LINE_SLOPE_PT = 1.8;
+
+export function getSlantMomentumAlpha(slantMomentumPercent?: number): number {
+  const val = slantMomentumPercent ?? DEFAULT_HUMANIZER_SETTINGS.slantMomentum ?? 55;
+  return (clamp(val, 0, 100) / 100) * MAX_SLANT_MOMENTUM_ALPHA;
+}
+
+/**
+ * Tracks correlated AR(1) wrist slant momentum within a word and softly decays
+ * across spaces and line breaks.
+ */
+export class SlantMomentumTracker {
+  private prevTiltDeg = 0;
+
+  next(sampleTiltDeg: number, maxTiltDeg: number, slantMomentumPercent?: number): number {
+    const alpha = getSlantMomentumAlpha(slantMomentumPercent);
+    const blended = alpha * this.prevTiltDeg + (1 - alpha) * sampleTiltDeg;
+    const clamped = clamp(blended, -maxTiltDeg, maxTiltDeg);
+    this.prevTiltDeg = clamped;
+    return clamped;
+  }
+
+  decaySpace(): void {
+    this.prevTiltDeg *= 0.35;
+  }
+
+  decayLineBreak(): void {
+    this.prevTiltDeg *= 0.25;
+  }
+
+  reset(): void {
+    this.prevTiltDeg = 0;
+  }
+}
+
 export function computeGlyphJitter(
   rng: () => number,
-  settings: HumanizerSettings
+  settings: HumanizerSettings,
+  slantTracker?: SlantMomentumTracker
 ): GlyphJitter {
   const sizeRatio = clamp(settings.sizeJitter, 0, 10) / 100;
   const maxTilt = clamp(settings.tiltJitter, 0, 5);
   const spacingRatio = clamp(settings.spacingJitter, 0, 12) / 100;
+  const sampleTilt = (rng() * 2 - 1) * maxTilt;
+  const rotationDeg = slantTracker
+    ? slantTracker.next(sampleTilt, maxTilt, settings.slantMomentum)
+    : sampleTilt;
 
   return {
     sizeScale: 1 + (rng() * 2 - 1) * sizeRatio,
-    rotationDeg: (rng() * 2 - 1) * maxTilt,
+    rotationDeg,
     spacingScale: 1 + (rng() * 2 - 1) * spacingRatio,
+  };
+}
+
+/**
+ * Smooth low-frequency sinusoidal 2D displacement along normalized stroke arc-length t.
+ * Strictly bounded to ±2.5% of x-height at microMorph=100 (~±0.875% at default 35).
+ */
+export function applyMicroMorph(
+  strokes: StrokePoint[][],
+  seed: number,
+  microMorphPercent?: number
+): StrokePoint[][] {
+  const raw = microMorphPercent ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
+  const strength = clamp(raw, 0, 100) / 100;
+  if (strength === 0) {
+    return strokes;
+  }
+
+  const maxAmp = MAX_MICRO_MORPH_XHEIGHT_RATIO * strength;
+  const rng = createSeededRng(seed >>> 0);
+
+  return strokes.map((stroke) => {
+    const len = stroke.length;
+    if (len <= 1) {
+      return stroke.map(([x, y, p]) => [x, y, p] as StrokePoint);
+    }
+
+    const cumDist: number[] = new Array(len);
+    cumDist[0] = 0;
+    for (let i = 1; i < len; i++) {
+      const dx = stroke[i][0] - stroke[i - 1][0];
+      const dy = stroke[i][1] - stroke[i - 1][1];
+      cumDist[i] = cumDist[i - 1] + Math.hypot(dx, dy);
+    }
+    const totalLen = cumDist[len - 1];
+    if (totalLen < 1e-6) {
+      return stroke.map(([x, y, p]) => [x, y, p] as StrokePoint);
+    }
+
+    const fx = 0.6 + rng() * 0.9;
+    const fy = 0.6 + rng() * 0.9;
+    const px1 = rng() * Math.PI * 2;
+    const py1 = rng() * Math.PI * 2;
+    const px2 = rng() * Math.PI * 2;
+    const py2 = rng() * Math.PI * 2;
+
+    return stroke.map(([x, y, p], i) => {
+      const t = cumDist[i] / totalLen;
+      const angleX = t * Math.PI * 2 * fx;
+      const angleY = t * Math.PI * 2 * fy;
+      const offsetX =
+        (0.72 * Math.sin(angleX + px1) + 0.28 * Math.sin(angleX * 0.52 + px2)) * maxAmp;
+      const offsetY =
+        (0.72 * Math.sin(angleY + py1) + 0.28 * Math.sin(angleY * 0.52 + py2)) * maxAmp;
+      return [x + offsetX, y + offsetY, p] as StrokePoint;
+    });
+  });
+}
+
+export interface MarginAndSlopeDrift {
+  leftMarginOffsetPt: number;
+  lineSlopeEndPt: number;
+}
+
+/**
+ * Deterministic per-line left-margin wander (±2.5 pt at 100) and gentle
+ * across-line slope drift (±1.8 pt from start to end at 100).
+ */
+export function computeMarginAndSlopeDrift(
+  rng: () => number,
+  marginDriftPercent?: number
+): MarginAndSlopeDrift {
+  const raw = marginDriftPercent ?? DEFAULT_HUMANIZER_SETTINGS.marginDrift ?? 30;
+  const strength = clamp(raw, 0, 100) / 100;
+  if (strength === 0) {
+    return { leftMarginOffsetPt: 0, lineSlopeEndPt: 0 };
+  }
+
+  return {
+    leftMarginOffsetPt: (rng() * 2 - 1) * MAX_MARGIN_WANDER_PT * strength,
+    lineSlopeEndPt: (rng() * 2 - 1) * MAX_LINE_SLOPE_PT * strength,
   };
 }
 

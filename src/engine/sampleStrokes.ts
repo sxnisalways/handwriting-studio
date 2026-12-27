@@ -172,7 +172,7 @@ function baseShapeFor(char: string): RawShape {
     case 'ๆ':
       return [loop(0.14, -0.82, 0.08), [[0.2, -0.88], [0.46, -0.82], [0.46, -0.32], [0.32, -0.18], [0.42, 0.36]]];
 
-    // Digits & Punctuation (18)
+    // Digits & Punctuation (27)
     case '0':
       return [arc(0.28, -0.62, 0.22, 0.62, 0, 360, 12)];
     case '1':
@@ -209,6 +209,32 @@ function baseShapeFor(char: string): RawShape {
       return [[[0.14, -0.68], [0.16, -0.62]], [[0.14, -0.1], [0.16, -0.04]]];
     case '?':
       return [arc(0.26, -0.92, 0.2, 0.28, 190, 420, 8), [[0.28, -0.62], [0.26, -0.3]], [[0.26, -0.08], [0.28, 0.0]]];
+    case '!':
+      return [[[0.16, -1.22], [0.15, -0.32]], [[0.14, -0.08], [0.16, 0.0]]];
+    case '"':
+      return [[[0.1, -1.22], [0.08, -0.84]], [[0.26, -1.22], [0.24, -0.84]]];
+    case "'":
+      return [[[0.14, -1.22], [0.11, -0.86]]];
+    case '%':
+      return [loop(0.14, -0.98, 0.1), [[0.5, -1.16], [0.08, 0.04]], loop(0.44, -0.2, 0.1)];
+    case '+':
+      return [[[0.26, -0.88], [0.26, -0.14]], [[0.04, -0.52], [0.48, -0.52]]];
+    case '=':
+      return [[[0.06, -0.66], [0.46, -0.66]], [[0.06, -0.34], [0.46, -0.34]]];
+    case '&':
+      return [
+        [...arc(0.26, -0.92, 0.15, 0.24, 30, 320, 8), [0.12, -0.54], [0.08, -0.26], [0.24, -0.02], [0.46, -0.14], [0.56, -0.46]],
+        [[0.2, -0.62], [0.56, 0.0]],
+      ];
+    case 'ฯ':
+      return [loop(0.14, -0.86, 0.08), [[0.22, -0.86], [0.52, -0.86], [0.5, -0.12], [0.42, 0.24]]];
+    case '฿':
+      return [
+        [[0.28, -1.34], [0.28, 0.16]],
+        [[0.08, -1.14], [0.08, -0.02], [0.44, -0.1], [0.48, -0.42], [0.1, -0.58], [0.42, -0.72], [0.4, -1.06], [0.08, -1.14]],
+      ];
+    case 'ฤ':
+      return [loop(0.2, -0.14, 0.085), [[0.28, -0.16], [0.28, -0.76], [0.12, -0.92], [0.42, -0.96], [0.54, -0.72], [0.54, 0.34]]];
 
     // English Uppercase
     case 'A':
@@ -363,7 +389,7 @@ function densifyAndVary(shape: RawShape, char: string, slotIndex: number): Strok
 
 export function createSampleProfile(): HandwritingProfile {
   const glyphs: HandwritingProfile['glyphs'] = {};
-  const sampleChars = [...ALL_PACK_CHARS, NIKHAHIT];
+  const sampleChars = [...ALL_PACK_CHARS, NIKHAHIT, 'ฤ'];
   const createdAt = new Date().toISOString();
 
   for (const char of sampleChars) {

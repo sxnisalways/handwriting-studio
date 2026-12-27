@@ -5,11 +5,13 @@ import {
   NIKHAHIT,
   SARA_AM,
 } from '../data/characterPacks';
-import type {
-  GlyphVariation,
-  HandwritingProfile,
-  StrokeBounds,
-  StrokePoint,
+import {
+  getPenPresetConfig,
+  type GlyphVariation,
+  type HandwritingProfile,
+  type PenPreset,
+  type StrokeBounds,
+  type StrokePoint,
 } from '../types/handwriting';
 
 export const GUIDE_ASCENDER_RATIO = 0.18;
@@ -135,20 +137,14 @@ export function denormalizeStrokesToCanvas(
   );
 }
 
-function hasPressureVariation(points: StrokePoint[]): boolean {
-  if (points.length < 3) return false;
-  let minP = Infinity;
-  let maxP = -Infinity;
-  for (const [, , p] of points) {
-    if (p < minP) minP = p;
-    if (p > maxP) maxP = p;
-  }
-  return maxP - minP > 0.04;
-}
-
-export function renderStrokeOutline(points: StrokePoint[], size: number): number[][] {
+export function renderStrokeOutline(
+  points: StrokePoint[],
+  size: number,
+  penPreset?: PenPreset
+): number[][] {
   if (points.length === 0) return [];
-  const simulated = !hasPressureVariation(points);
+  const config = getPenPresetConfig(penPreset);
+  const safeSize = Math.max(0.4, size);
 
   if (points.length === 1) {
     const [x, y, p] = points[0];
@@ -157,22 +153,28 @@ export function renderStrokeOutline(points: StrokePoint[], size: number): number
       [x + 0.01, y + 0.01, p],
     ];
     return getStroke(dotStroke, {
-      size: Math.max(0.4, size),
-      thinning: 0.45,
-      smoothing: 0.5,
-      streamline: 0.4,
+      size: safeSize,
+      thinning: config.thinning,
+      smoothing: config.smoothing,
+      streamline: config.streamline,
       simulatePressure: true,
     });
   }
 
   return getStroke(points, {
-    size: Math.max(0.4, size),
-    thinning: 0.55,
-    smoothing: 0.5,
-    streamline: 0.45,
-    simulatePressure: simulated,
-    start: { taper: 0, cap: true },
-    end: { taper: 0, cap: true },
+    size: safeSize,
+    thinning: config.thinning,
+    smoothing: config.smoothing,
+    streamline: config.streamline,
+    simulatePressure: config.simulatePressure,
+    start: {
+      taper: config.startTaper > 0 ? Math.max(0.25, safeSize * config.startTaper) : 0,
+      cap: true,
+    },
+    end: {
+      taper: config.endTaper > 0 ? Math.max(0.35, safeSize * config.endTaper) : 0,
+      cap: true,
+    },
   });
 }
 

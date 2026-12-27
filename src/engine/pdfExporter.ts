@@ -1,8 +1,9 @@
-import type {
-  HandwritingProfile,
-  HumanizerSettings,
-  OverlayBox,
-  WriterSettings,
+import {
+  getPenPresetConfig,
+  type HandwritingProfile,
+  type HumanizerSettings,
+  type OverlayBox,
+  type WriterSettings,
 } from '../types/handwriting';
 import {
   A4_HEIGHT_PT,
@@ -236,12 +237,14 @@ export async function exportLayoutToVectorPdf(
       }
     }
 
+    const penPresetConfig = getPenPresetConfig(writerSettings.penPreset);
     drawCompactSvgPaths(
       pdfDoc,
       page,
       inkPathChunks,
       A4_HEIGHT_PT,
-      hexToRgbTuple(writerSettings.inkColor)
+      hexToRgbTuple(writerSettings.inkColor),
+      penPresetConfig.opacity
     );
     drawCompactSvgPaths(
       pdfDoc,
@@ -416,7 +419,15 @@ export async function exportOverlayToVectorPdf(
       }
     }
 
-    drawCompactSvgPaths(pdfDoc, page, inkPaths, pageHeightPt, hexToRgbTuple(box.inkColor));
+    const boxPresetConfig = getPenPresetConfig(box.penPreset);
+    drawCompactSvgPaths(
+      pdfDoc,
+      page,
+      inkPaths,
+      pageHeightPt,
+      hexToRgbTuple(box.inkColor),
+      boxPresetConfig.opacity
+    );
     drawCompactSvgPaths(pdfDoc, page, fallbackPaths, pageHeightPt, fallbackRgb, 0.36);
   }
 

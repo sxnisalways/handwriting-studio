@@ -1,4 +1,4 @@
-import type { WriterSettings } from '../types/handwriting';
+import { getPenPresetConfig, type WriterSettings } from '../types/handwriting';
 import {
   A4_HEIGHT_PT,
   A4_WIDTH_PT,
@@ -77,11 +77,13 @@ export function renderPageToCanvas(
 
   // Draw glyph vector outlines
   const inkColor = writerSettings.inkColor;
+  const presetConfig = getPenPresetConfig(writerSettings.penPreset);
+  const inkOpacity = presetConfig.opacity;
   for (const line of page.lines) {
     for (const glyph of line.glyphs) {
       ctx.save();
       ctx.fillStyle = glyph.isFallback ? '#94A3B8' : inkColor;
-      ctx.globalAlpha = glyph.isFallback ? 0.36 : 0.96;
+      ctx.globalAlpha = glyph.isFallback ? 0.36 : inkOpacity;
       for (const svgPath of glyph.svgPaths) {
         if (typeof Path2D !== 'undefined') {
           ctx.fill(new Path2D(svgPath));

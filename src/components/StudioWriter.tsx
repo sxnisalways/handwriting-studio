@@ -36,6 +36,7 @@ import {
   DEFAULT_HUMANIZER_SETTINGS,
   DEFAULT_WRITER_SETTINGS,
   INK_PRESETS,
+  PEN_PRESETS,
   type CharacterPackId,
   type HandwritingProfile,
   type HumanizerSettings,
@@ -237,6 +238,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
       lineHeight: 28,
       inkColor: '#1A3C8B',
       penWidth: 1.15,
+      penPreset: writerSettings.penPreset ?? 'ballpen',
     };
 
     setOverlayBoxes((prev) => [...prev, nextBox]);
@@ -301,11 +303,11 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
   return (
     <div className="space-y-4">
       {/* Top Writer Mode Switcher + Active Profile Pill */}
-      <div className="flex flex-col gap-2 rounded-2xl border border-[#E2DCD0] bg-white p-3 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 rounded-2xl border border-[#E2DCD0] bg-white p-3 shadow-sm lg:flex-row lg:items-center lg:justify-between">
         <div
           role="tablist"
           aria-label="โหมดการเขียน Writer Mode"
-          className="tablist-scroll gap-1 rounded-xl border border-[#E2DCD0] bg-[#F1EDE4] p-1"
+          className="tablist-scroll w-fit max-w-full gap-1 rounded-xl border border-[#E2DCD0] bg-[#F1EDE4] p-1"
         >
           <button
             type="button"
@@ -313,7 +315,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
             data-testid="writer-mode-paper"
             aria-selected={writerMode === 'paper'}
             onClick={() => setWriterMode('paper')}
-            className={`touch-control inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+            className={`touch-control inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
               writerMode === 'paper'
                 ? 'bg-white text-[#1A3C8B] shadow-xs'
                 : 'text-[#5C6472] hover:text-[#1F2430]'
@@ -329,7 +331,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
             data-testid="writer-mode-overlay"
             aria-selected={writerMode === 'pdf-overlay'}
             onClick={() => setWriterMode('pdf-overlay')}
-            className={`touch-control inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
+            className={`touch-control inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm ${
               writerMode === 'pdf-overlay'
                 ? 'bg-white text-[#1A3C8B] shadow-xs'
                 : 'text-[#5C6472] hover:text-[#1F2430]'
@@ -507,6 +509,41 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold text-[#1F2430]">
+                  หัวปากกา (Pen Preset)
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="หัวปากกา Pen Preset"
+                  className="grid grid-cols-3 gap-2"
+                >
+                  {PEN_PRESETS.map((preset) => {
+                    const active = (writerSettings.penPreset ?? 'ballpen') === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="radio"
+                        data-testid={`pen-preset-${preset.id}`}
+                        aria-checked={active}
+                        onClick={() =>
+                          setWriterSettings((prev) => ({ ...prev, penPreset: preset.id }))
+                        }
+                        className={`touch-control min-w-0 rounded-xl border px-2 py-2 text-center text-xs transition ${
+                          active
+                            ? 'border-[#1A3C8B] bg-[#E8EEF9] font-semibold text-[#1A3C8B]'
+                            : 'border-[#E2DCD0] bg-[#FAF8F3] font-medium text-[#1F2430] hover:bg-[#F1EDE4]'
+                        }`}
+                      >
+                        <div className="truncate font-semibold">{preset.labelEn}</div>
+                        <div className="truncate text-[10px] text-[#5C6472]">{preset.labelTh}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
                 <label className="block space-y-1 text-xs">
                   <div className="flex justify-between font-medium">
@@ -576,12 +613,12 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
               </label>
             </div>
 
-            {/* Humanizer Controls */}
+            {/* Humanizer v2 Controls */}
             <div className="space-y-3 rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-[#1F2430]">
-                    ความธรรมชาติลายมือ (Humanizer)
+                    ความธรรมชาติลายมือ (Humanizer v2)
                   </h3>
                   <p className="text-[11px] text-[#5C6472]">Seed: #{humanizerSettings.seed}</p>
                 </div>
@@ -677,6 +714,102 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                       }))
                     }
                     className="w-full"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-3 border-t border-[#ECE7DC] pt-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#5C6472]">
+                  Stylus Realism (Humanizer v2)
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block space-y-1 text-xs">
+                    <div className="flex justify-between gap-2 font-medium">
+                      <span className="truncate">ปรับรูปเส้น (Micro-Morph)</span>
+                      <span className="shrink-0 text-[#1A3C8B]">
+                        {humanizerSettings.microMorph ?? 35}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      data-testid="slider-micro-morph"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={humanizerSettings.microMorph ?? 35}
+                      onChange={(e) =>
+                        setHumanizerSettings((prev) => ({
+                          ...prev,
+                          microMorph: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full"
+                    />
+                  </label>
+
+                  <label className="block space-y-1 text-xs">
+                    <div className="flex justify-between gap-2 font-medium">
+                      <span className="truncate">แรงเฉื่อยเอียง (Slant Momentum)</span>
+                      <span className="shrink-0 text-[#1A3C8B]">
+                        {humanizerSettings.slantMomentum ?? 55}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      data-testid="slider-slant-momentum"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={humanizerSettings.slantMomentum ?? 55}
+                      onChange={(e) =>
+                        setHumanizerSettings((prev) => ({
+                          ...prev,
+                          slantMomentum: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full"
+                    />
+                  </label>
+
+                  <label className="block space-y-1 text-xs sm:col-span-2">
+                    <div className="flex justify-between gap-2 font-medium">
+                      <span className="truncate">ขอบซ้าย/เอียงบรรทัด (Margin Drift)</span>
+                      <span className="shrink-0 text-[#1A3C8B]">
+                        {humanizerSettings.marginDrift ?? 30}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      data-testid="slider-margin-drift"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={humanizerSettings.marginDrift ?? 30}
+                      onChange={(e) =>
+                        setHumanizerSettings((prev) => ({
+                          ...prev,
+                          marginDrift: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full"
+                    />
+                  </label>
+                </div>
+
+                <label className="touch-control flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#E2DCD0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430]">
+                  <span>ชดเชยช่องไฟอัจฉริยะ (Optical Kerning)</span>
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-optical-kerning"
+                    checked={humanizerSettings.opticalKerning ?? true}
+                    onChange={(e) =>
+                      setHumanizerSettings((prev) => ({
+                        ...prev,
+                        opticalKerning: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 shrink-0 accent-[#1A3C8B]"
                   />
                 </label>
               </div>
@@ -950,6 +1083,37 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                               style={{ backgroundColor: preset.color }}
                             />
                             <span>{preset.labelTh}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-[#1F2430]">หัวปากกา</span>
+                    <div
+                      role="radiogroup"
+                      aria-label="หัวปากกากล่อง Overlay"
+                      className="grid grid-cols-3 gap-1.5"
+                    >
+                      {PEN_PRESETS.map((preset) => {
+                        const active = (selectedBox.penPreset ?? 'ballpen') === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() =>
+                              handleUpdateBox(selectedBox.id, { penPreset: preset.id })
+                            }
+                            className={`touch-control min-w-0 rounded-lg border px-2 py-1.5 text-center text-[11px] font-semibold transition ${
+                              active
+                                ? 'border-[#1A3C8B] bg-[#E8EEF9] text-[#1A3C8B]'
+                                : 'border-[#D8D0C0] bg-white text-[#1F2430]'
+                            }`}
+                          >
+                            <span className="block truncate">{preset.labelEn}</span>
                           </button>
                         );
                       })}

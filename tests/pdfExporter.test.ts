@@ -143,4 +143,48 @@ describe('layoutEngine & pdfExporter — multi-page A4 Vector PDF', () => {
     expect(p2Size.width).toBeCloseTo(A4_WIDTH_PT, 1);
     expect(p2Size.height).toBeCloseTo(A4_HEIGHT_PT, 1);
   });
+
+  it('defaults to ballpen and emits distinct outlines and ExtGState opacity for pencil (AC-4)', async () => {
+    const { getPenPresetConfig } = await import('../src/types/handwriting');
+    const { getSvgPathFromStroke, renderStrokeOutline } = await import('../src/engine/strokeUtils');
+
+    expect(DEFAULT_WRITER_SETTINGS.penPreset).toBe('ballpen');
+    expect(getPenPresetConfig('ballpen').opacity).toBe(1.0);
+    expect(getPenPresetConfig('fountain').opacity).toBe(1.0);
+    expect(getPenPresetConfig('pencil').opacity).toBe(0.84);
+
+    const pts: [number, number, number][] = [
+      [10, 10, 0.25],
+      [25, 14, 0.55],
+      [42, 18, 0.85],
+      [60, 20, 0.3],
+    ];
+    const ballPath = getSvgPathFromStroke(renderStrokeOutline(pts, 2.0, 'ballpen'));
+    const fountainPath = getSvgPathFromStroke(renderStrokeOutline(pts, 2.0, 'fountain'));
+    const pencilPath = getSvgPathFromStroke(renderStrokeOutline(pts, 2.0, 'pencil'));
+
+    expect(ballPath).not.toBe(fountainPath);
+    expect(ballPath).not.toBe(pencilPath);
+    expect(fountainPath).not.toBe(pencilPath);
+
+    // Export sample 2-page doc with pencil preset and verify ExtGState transparency & < 1 MB size
+    const profile = createSampleProfile();
+    const pencilSettings = { ...DEFAULT_WRITER_SETTINGS, penPreset: 'pencil' as const };
+    const layout = layoutDocument(
+      SAMPLE_THAI_PARAGRAPH,
+      profile,
+      pencilSettings,
+      DEFAULT_HUMANIZER_SETTINGS
+    );
+    const pdfBytes = await exportLayoutToVectorPdf(layout, pencilSettings);
+    expect(pdfBytes.byteLength).toBeLessThan(1_048_576);
+
+    const loaded = await PDFDocument.load(pdfBytes);
+    const pageDict = loaded.getPage(0).node;
+    const resources = pageDict.Resources();
+    const extGState = resources?.lookup(
+      loaded.context.obj('ExtGState') as unknown as import('pdf-lib').PDFName
+    );
+    expect(extGState).toBeDefined();
+  });
 });
