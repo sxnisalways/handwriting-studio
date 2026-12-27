@@ -59,7 +59,10 @@ interface StudioWriterProps {
 const PAPER_OPTIONS: { id: PaperTemplate; labelTh: string; labelEn: string }[] = [
   { id: 'lined-cream', labelTh: 'มีเส้น (ครีม)', labelEn: 'Lined Cream' },
   { id: 'lined-white', labelTh: 'มีเส้น (ขาว)', labelEn: 'Lined White' },
+  { id: 'dotted', labelTh: 'จุดไข่ปลา', labelEn: 'Dotted' },
   { id: 'grid', labelTh: 'ตารางกริด', labelEn: 'Grid A4' },
+  { id: 'cornell', labelTh: 'คอร์เนลล์', labelEn: 'Cornell' },
+  { id: 'yellow-legal', labelTh: 'กระดาษเหลือง', labelEn: 'Yellow Legal' },
   { id: 'blank', labelTh: 'กระดาษเปล่า', labelEn: 'Blank A4' },
 ];
 
@@ -403,7 +406,11 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C6472]">
                 <span>ความยาว: {Array.from(text).length} ตัวอักษร</span>
-                <span>รวม {layout.pageCount} หน้า A4 · {layout.totalGlyphs} glyphs</span>
+                <span>
+                  รวม {layout.pageCount} หน้า A4{' '}
+                  {writerSettings.pageOrientation === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'} ·{' '}
+                  {layout.totalGlyphs} glyphs
+                </span>
               </div>
 
               {layout.missingChars.length > 0 && (
@@ -450,38 +457,76 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
             </div>
 
             {/* Paper & Pen Settings */}
-            <div className="space-y-4 rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
-              <div>
-                <h3 className="mb-2 text-sm font-bold text-[#1F2430]">
-                  กระดาษและปากกา (GoodNotes Paper & Pen)
+            <div className="space-y-3.5 rounded-2xl border border-[#E2DCD0] bg-white p-3.5 shadow-sm sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[#1F2430]">
+                  กระดาษและปากกา (Paper & Pen)
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
-                  {PAPER_OPTIONS.map((opt) => {
-                    const active = writerSettings.paperTemplate === opt.id;
+                <div
+                  role="radiogroup"
+                  aria-label="แนวหน้ากระดาษ Page Orientation"
+                  className="inline-flex shrink-0 items-center rounded-xl border border-[#E2DCD0] bg-[#F1EDE4] p-0.5"
+                >
+                  {(
+                    [
+                      { id: 'portrait', label: 'แนวตั้ง' },
+                      { id: 'landscape', label: 'แนวนอน' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = (writerSettings.pageOrientation ?? 'portrait') === opt.id;
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() =>
-                          setWriterSettings((prev) => ({ ...prev, paperTemplate: opt.id }))
-                        }
-                        className={`touch-control rounded-xl border px-3 py-2 text-left text-xs font-semibold transition ${
+                        role="radio"
+                        data-testid={`orientation-${opt.id}`}
+                        aria-checked={active}
+                        onClick={() => {
+                          setWriterSettings((prev) => ({ ...prev, pageOrientation: opt.id }));
+                          setCurrentPageIdx(0);
+                        }}
+                        className={`touch-control whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                           active
-                            ? 'border-[#1A3C8B] bg-[#E8EEF9] text-[#1A3C8B]'
-                            : 'border-[#E2DCD0] bg-[#FAF8F3] text-[#1F2430] hover:bg-[#F1EDE4]'
+                            ? 'bg-white text-[#1A3C8B] shadow-xs'
+                            : 'text-[#5C6472] hover:text-[#1F2430]'
                         }`}
                       >
-                        <div>{opt.labelTh}</div>
-                        <div className="font-normal text-[#5C6472]">{opt.labelEn}</div>
+                        {opt.label}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">
+                {PAPER_OPTIONS.map((opt) => {
+                  const active = writerSettings.paperTemplate === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`paper-template-${opt.id}`}
+                      onClick={() =>
+                        setWriterSettings((prev) => ({ ...prev, paperTemplate: opt.id }))
+                      }
+                      className={`touch-control min-w-0 rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition ${
+                        active
+                          ? 'border-[#1A3C8B] bg-[#E8EEF9] text-[#1A3C8B]'
+                          : 'border-[#E2DCD0] bg-[#FAF8F3] text-[#1F2430] hover:bg-[#F1EDE4]'
+                      }`}
+                    >
+                      <div className="leading-snug">{opt.labelTh}</div>
+                      <div className="text-[11px] font-normal leading-snug text-[#5C6472]">
+                        {opt.labelEn}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#1F2430]">สีหมึก (Ink Color)</span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {INK_PRESETS.map((preset) => {
                     const active = writerSettings.inkColor === preset.color;
                     return (
@@ -492,14 +537,14 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                           setWriterSettings((prev) => ({ ...prev, inkColor: preset.color }))
                         }
                         aria-label={`Ink ${preset.labelEn}`}
-                        className={`touch-control inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                        className={`touch-control inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
                           active
                             ? 'border-[#1A3C8B] bg-[#E8EEF9] text-[#1A3C8B]'
                             : 'border-[#D8D0C0] bg-white text-[#1F2430]'
                         }`}
                       >
                         <span
-                          className="h-3.5 w-3.5 rounded-full border border-black/15"
+                          className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/15"
                           style={{ backgroundColor: preset.color }}
                         />
                         <span>{preset.labelTh}</span>
@@ -516,7 +561,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 <div
                   role="radiogroup"
                   aria-label="หัวปากกา Pen Preset"
-                  className="grid grid-cols-3 gap-2"
+                  className="grid grid-cols-3 gap-1.5"
                 >
                   {PEN_PRESETS.map((preset) => {
                     const active = (writerSettings.penPreset ?? 'ballpen') === preset.id;
@@ -530,25 +575,29 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                         onClick={() =>
                           setWriterSettings((prev) => ({ ...prev, penPreset: preset.id }))
                         }
-                        className={`touch-control min-w-0 rounded-xl border px-2 py-2 text-center text-xs transition ${
+                        className={`touch-control min-w-0 rounded-xl border px-1.5 py-2 text-center transition ${
                           active
                             ? 'border-[#1A3C8B] bg-[#E8EEF9] font-semibold text-[#1A3C8B]'
                             : 'border-[#E2DCD0] bg-[#FAF8F3] font-medium text-[#1F2430] hover:bg-[#F1EDE4]'
                         }`}
                       >
-                        <div className="truncate font-semibold">{preset.labelEn}</div>
-                        <div className="truncate text-[10px] text-[#5C6472]">{preset.labelTh}</div>
+                        <div className="whitespace-nowrap text-[11px] font-semibold leading-tight sm:text-xs">
+                          {preset.labelEn}
+                        </div>
+                        <div className="mt-0.5 text-[10px] leading-tight text-[#5C6472]">
+                          {preset.labelTh}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between font-medium">
+                  <div className="flex justify-between gap-2 font-medium">
                     <span>ขนาดปากกา</span>
-                    <span className="text-[#1A3C8B]">{writerSettings.penWidth.toFixed(2)}</span>
+                    <span className="shrink-0 text-[#1A3C8B]">{writerSettings.penWidth.toFixed(2)}</span>
                   </div>
                   <input
                     type="range"
@@ -564,9 +613,9 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 </label>
 
                 <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between font-medium">
+                  <div className="flex justify-between gap-2 font-medium">
                     <span>ขนาดตัวอักษร</span>
-                    <span className="text-[#1A3C8B]">{writerSettings.fontSize} pt</span>
+                    <span className="shrink-0 text-[#1A3C8B]">{writerSettings.fontSize} pt</span>
                   </div>
                   <input
                     type="range"
@@ -582,9 +631,9 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 </label>
 
                 <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between font-medium">
+                  <div className="flex justify-between gap-2 font-medium">
                     <span>ระยะบรรทัด</span>
-                    <span className="text-[#1A3C8B]">{writerSettings.lineHeight} pt</span>
+                    <span className="shrink-0 text-[#1A3C8B]">{writerSettings.lineHeight} pt</span>
                   </div>
                   <input
                     type="range"
@@ -598,9 +647,34 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     className="w-full"
                   />
                 </label>
+
+                <label className="block space-y-1 text-xs">
+                  <div className="flex justify-between gap-2 font-medium">
+                    <span>ช่องไฟตัวอักษร</span>
+                    <span className="shrink-0 text-[#1A3C8B]">
+                      {(writerSettings.letterSpacing ?? 10) >= 0 ? '+' : ''}
+                      {writerSettings.letterSpacing ?? 10}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="slider-letter-spacing"
+                    min={-10}
+                    max={40}
+                    step={1}
+                    value={writerSettings.letterSpacing ?? 10}
+                    onChange={(e) =>
+                      setWriterSettings((prev) => ({
+                        ...prev,
+                        letterSpacing: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full"
+                  />
+                </label>
               </div>
 
-              <label className="touch-control flex cursor-pointer items-center justify-between rounded-xl border border-[#E2DCD0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430]">
+              <label className="touch-control flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#E2DCD0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430]">
                 <span>ชิดเส้นบรรทัดอัตโนมัติ (Snap to Paper Lines)</span>
                 <input
                   type="checkbox"
@@ -608,7 +682,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   onChange={(e) =>
                     setWriterSettings((prev) => ({ ...prev, snapToLines: e.target.checked }))
                   }
-                  className="h-4 w-4 accent-[#1A3C8B]"
+                  className="h-4 w-4 shrink-0 accent-[#1A3C8B]"
                 />
               </label>
             </div>
@@ -818,8 +892,8 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
 
           {/* Right: Multi-Page A4 Preview & PDF Export */}
           <section className="min-w-0 space-y-3 lg:col-span-7">
-            <div className="flex flex-col gap-3 rounded-2xl border border-[#E2DCD0] bg-white p-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E2DCD0] bg-white p-3 shadow-sm">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   data-testid="prev-page-btn"
@@ -835,7 +909,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   data-testid="page-indicator"
                   data-page-count={layout.pageCount}
                   data-current-page={safePageIdx + 1}
-                  className="min-w-[92px] text-center text-sm font-bold text-[#1F2430]"
+                  className="min-w-[82px] whitespace-nowrap text-center text-sm font-bold text-[#1F2430]"
                 >
                   หน้า {safePageIdx + 1} / {layout.pageCount}
                 </span>
@@ -854,7 +928,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 </button>
 
                 {layout.pageCount > 1 && (
-                  <div className="flex flex-wrap items-center gap-1 pl-1">
+                  <div className="flex flex-wrap items-center gap-1 pl-0.5">
                     {layout.pages.map((p) => (
                       <button
                         key={p.pageIndex}
@@ -878,7 +952,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 data-testid="export-pdf-btn"
                 disabled={isExporting}
                 onClick={handleExportPdf}
-                className="touch-control inline-flex items-center justify-center gap-2 rounded-xl bg-[#1A3C8B] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#153173] active:scale-[0.98] disabled:opacity-60"
+                className="touch-control inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1A3C8B] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#153173] active:scale-[0.98] disabled:opacity-60 sm:text-sm"
               >
                 <FileDown className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{isExporting ? 'กำลังสร้าง PDF...' : 'ส่งออก Vector PDF'}</span>

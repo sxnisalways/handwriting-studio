@@ -97,9 +97,9 @@ describe('humanizer — anti-repeat variation picker and deterministic seeding',
     expect(Math.abs(computeBaselineDrift(0.5, 0.8, 1.2, 100))).toBeLessThanOrEqual(0.15);
   });
 
-  it('covers all 145 pack characters with 3 variations and renders SAMPLE_THAI_PARAGRAPH with 0 fallbacks (AC-2)', () => {
+  it('covers all 146 pack characters with 3 variations and renders SAMPLE_THAI_PARAGRAPH with 0 fallbacks (AC-1)', () => {
     const demo = createSampleProfile();
-    expect(ALL_PACK_CHARS).toHaveLength(145);
+    expect(ALL_PACK_CHARS).toHaveLength(146);
     for (const ch of ALL_PACK_CHARS) {
       expect(demo.glyphs[ch]).toBeDefined();
       expect(demo.glyphs[ch]).toHaveLength(3);
@@ -242,5 +242,66 @@ describe('humanizer — anti-repeat variation picker and deterministic seeding',
     const offBases = kernOff.pages[0].lines[0].glyphs.filter((g) => g.role === 'base');
     // Second base glyph ('ก' after 'เ') must sit strictly closer with optical kerning ON
     expect(onBases[1].xPt - onBases[0].xPt).toBeLessThan(offBases[1].xPt - offBases[0].xPt);
+  });
+
+  it('applies softened optical kerning, TONE_STACK_GAP = 0.18, and natural letterSpacing (AC-4)', async () => {
+    const { TONE_STACK_GAP } = await import('../src/engine/thaiShaper');
+    expect(TONE_STACK_GAP).toBe(0.18);
+    expect(getOpticalKerning('เ', 'ก', true)).toBeCloseTo(-0.045, 4);
+    expect(getOpticalKerning('เ', 'ก', true)).toBeGreaterThan(-0.085);
+    expect(getOpticalKerning('(', 'A', true)).toBeCloseTo(-0.035, 4);
+    expect(getOpticalKerning('ก', '!', true)).toBeCloseTo(-0.03, 4);
+
+    const demo = createSampleProfile();
+    const sample = 'ทดสอบช่องไฟภาษาไทย';
+    const fixedHumanizer = {
+      ...DEFAULT_HUMANIZER_SETTINGS,
+      sizeJitter: 0,
+      tiltJitter: 0,
+      spacingJitter: 0,
+      baselineDrift: 0,
+      marginDrift: 0,
+      microMorph: 0,
+      slantMomentum: 0,
+    };
+
+    const avgAdvance = (letterSpacing: number) => {
+      const laid = layoutDocument(
+        sample,
+        demo,
+        { ...DEFAULT_WRITER_SETTINGS, letterSpacing },
+        fixedHumanizer
+      );
+      const bases = laid.pages[0].lines[0].glyphs.filter((g) => g.role === 'base');
+      let sum = 0;
+      for (let i = 1; i < bases.length; i++) {
+        sum += bases[i].xPt - bases[i - 1].xPt;
+      }
+      return sum / (bases.length - 1);
+    };
+
+    const adv0 = avgAdvance(0);
+    const adv10 = avgAdvance(10);
+    const adv25 = avgAdvance(25);
+    expect(adv10).toBeGreaterThan(adv0);
+    expect(adv25).toBeGreaterThan(adv10);
+
+    // Overlay mode also responds to letterSpacing
+    const box: OverlayBox = {
+      id: 'spacing-check',
+      pageIndex: 0,
+      xPt: 40,
+      yPt: 80,
+      widthPt: 450,
+      heightPt: 100,
+      text: sample,
+      fontSize: 16,
+      lineHeight: 28,
+      inkColor: '#1A3C8B',
+      penWidth: 1.15,
+    };
+    const o0 = layoutOverlayBox(box, demo, fixedHumanizer, 0).glyphs.filter((g) => g.role === 'base');
+    const o10 = layoutOverlayBox(box, demo, fixedHumanizer, 10).glyphs.filter((g) => g.role === 'base');
+    expect(o10[o10.length - 1].xPt).toBeGreaterThan(o0[o0.length - 1].xPt);
   });
 });

@@ -15,7 +15,7 @@ export const TALL_ASCENDER_LEFT_SHIFT_RATIO = 0.12;
 export const DEEP_DESCENDER_LOWER_VOWEL_DROP_RATIO = 0.14;
 export const UPPER_VOWEL_BASE_GAP = 0.08;
 export const TONE_BASE_GAP = 0.14;
-export const TONE_STACK_GAP = 0.12;
+export const TONE_STACK_GAP = 0.18;
 export const LOWER_VOWEL_BASE_GAP = 0.08;
 
 export const THAI_LEADING_VOWELS = new Set(['เ', 'แ', 'โ', 'ใ', 'ไ']);
@@ -39,13 +39,13 @@ export function getOpticalKerning(
   if (nextBase === ' ' || nextBase === '\t' || nextBase === '\n') return 0;
 
   if (THAI_LEADING_VOWELS.has(prevBase) && THAI_CONSONANTS_SET.has(nextBase)) {
-    return -0.085;
+    return -0.045;
   }
   if (OPENING_KERNING_CHARS.has(prevBase)) {
-    return -0.06;
+    return -0.035;
   }
   if (CLOSING_PUNCT_KERNING_CHARS.has(nextBase)) {
-    return -0.055;
+    return -0.03;
   }
   return 0;
 }

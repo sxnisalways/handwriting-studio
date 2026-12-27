@@ -41,7 +41,16 @@ export interface CharacterPack {
   requiredForCore: boolean;
 }
 
-export type PaperTemplate = 'lined-cream' | 'lined-white' | 'grid' | 'blank';
+export type PageOrientation = 'portrait' | 'landscape';
+
+export type PaperTemplate =
+  | 'lined-cream'
+  | 'lined-white'
+  | 'dotted'
+  | 'grid'
+  | 'cornell'
+  | 'yellow-legal'
+  | 'blank';
 
 export interface InkPreset {
   id: 'blue' | 'black' | 'red';
@@ -128,6 +137,8 @@ export interface WriterSettings {
   lineHeight: number;
   snapToLines: boolean;
   penPreset?: PenPreset; // default 'ballpen'
+  pageOrientation?: PageOrientation; // default 'portrait'
+  letterSpacing?: number; // -10..40 (% of x-height extra horizontal breathing room per cluster, default 10)
 }
 
 export const INK_PRESETS: InkPreset[] = [
@@ -156,6 +167,8 @@ export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
   lineHeight: 28,
   snapToLines: true,
   penPreset: 'ballpen',
+  pageOrientation: 'portrait',
+  letterSpacing: 10,
 };
 
 export type ProfileSource = 'mine' | 'demo';

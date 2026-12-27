@@ -8,8 +8,13 @@ import {
 import {
   A4_HEIGHT_PT,
   A4_WIDTH_PT,
+  CORNELL_CUE_WIDTH_PT,
+  CORNELL_HEADER_Y_PT,
+  CORNELL_SUMMARY_HEIGHT_PT,
+  DOT_GRID_SPACING_PT,
   GRID_CELL_SIZE_PT,
   PAGE_MARGIN_LEFT_PT,
+  getPageDimensionsPt,
   getPaperPalette,
   layoutOverlayBox,
   type LayoutDocumentResult,
@@ -177,55 +182,125 @@ export async function exportLayoutToVectorPdf(
   const lineColor = hexToRgb(pdfLib, palette.lineColor);
   const marginLineColor = hexToRgb(pdfLib, palette.marginLineColor);
 
+  const fallbackDims = getPageDimensionsPt(writerSettings.pageOrientation ?? 'portrait');
+
   for (const layoutPage of layout.pages) {
-    const page = pdfDoc.addPage([A4_WIDTH_PT, A4_HEIGHT_PT]);
+    const pageWidthPt = layoutPage.widthPt || fallbackDims.widthPt;
+    const pageHeightPt = layoutPage.heightPt || fallbackDims.heightPt;
+    const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
 
     // 1. Vector paper background fill
     page.drawRectangle({
       x: 0,
       y: 0,
-      width: A4_WIDTH_PT,
-      height: A4_HEIGHT_PT,
+      width: pageWidthPt,
+      height: pageHeightPt,
       color: bgColor,
     });
 
-    // 2. Vector horizontal ruled / grid lines (convert top-down y to PDF bottom-up y)
-    if (palette.showHorizontalLines) {
+    // 2. Dotted GoodNotes template (18 pt vector dots)
+    if (palette.showDots) {
+      const dotColor = hexToRgb(pdfLib, palette.dotColor ?? palette.lineColor);
+      for (let yTop = DOT_GRID_SPACING_PT * 2; yTop <= pageHeightPt - DOT_GRID_SPACING_PT; yTop += DOT_GRID_SPACING_PT) {
+        const pdfY = pageHeightPt - yTop;
+        for (let x = DOT_GRID_SPACING_PT; x < pageWidthPt; x += DOT_GRID_SPACING_PT) {
+          page.drawCircle({
+            x,
+            y: pdfY,
+            size: 0.75,
+            color: dotColor,
+          });
+        }
+      }
+    }
+
+    // 3. Cornell Notes template (header line, cue divider, summary band, notes ruled lines)
+    if (palette.isCornell) {
+      const summaryTopYTop = pageHeightPt - CORNELL_SUMMARY_HEIGHT_PT;
+      const headerPdfY = pageHeightPt - CORNELL_HEADER_Y_PT;
+      const summaryPdfY = pageHeightPt - summaryTopYTop;
+
+      // Top header divider
+      page.drawLine({
+        start: { x: 0, y: headerPdfY },
+        end: { x: pageWidthPt, y: headerPdfY },
+        thickness: 0.85,
+        color: marginLineColor,
+      });
+
+      // Horizontal ruled lines strictly in the notes body (right of cue divider)
+      for (const yTop of layoutPage.ruledLineYsPt) {
+        if (yTop > CORNELL_HEADER_Y_PT && yTop < summaryTopYTop) {
+          const pdfY = pageHeightPt - yTop;
+          page.drawLine({
+            start: { x: CORNELL_CUE_WIDTH_PT, y: pdfY },
+            end: { x: pageWidthPt, y: pdfY },
+            thickness: 0.65,
+            color: lineColor,
+          });
+        }
+      }
+
+      // Cue column vertical divider
+      page.drawLine({
+        start: { x: CORNELL_CUE_WIDTH_PT, y: summaryPdfY },
+        end: { x: CORNELL_CUE_WIDTH_PT, y: headerPdfY },
+        thickness: 0.85,
+        color: marginLineColor,
+      });
+
+      // Bottom summary divider
+      page.drawLine({
+        start: { x: 0, y: summaryPdfY },
+        end: { x: pageWidthPt, y: summaryPdfY },
+        thickness: 0.85,
+        color: marginLineColor,
+      });
+    } else if (palette.showHorizontalLines) {
+      // Vector horizontal ruled / grid lines (convert top-down y to PDF bottom-up y)
       const thickness = writerSettings.paperTemplate === 'grid' ? 0.45 : 0.65;
       for (const yTop of layoutPage.ruledLineYsPt) {
-        const pdfY = A4_HEIGHT_PT - yTop;
+        const pdfY = pageHeightPt - yTop;
         page.drawLine({
           start: { x: 0, y: pdfY },
-          end: { x: A4_WIDTH_PT, y: pdfY },
+          end: { x: pageWidthPt, y: pdfY },
           thickness,
           color: lineColor,
         });
       }
     }
 
-    // 3. Vector vertical grid lines
+    // 4. Vector vertical grid lines
     if (palette.showVerticalLines) {
-      for (let x = GRID_CELL_SIZE_PT; x < A4_WIDTH_PT; x += GRID_CELL_SIZE_PT) {
+      for (let x = GRID_CELL_SIZE_PT; x < pageWidthPt; x += GRID_CELL_SIZE_PT) {
         page.drawLine({
           start: { x, y: 0 },
-          end: { x, y: A4_HEIGHT_PT },
+          end: { x, y: pageHeightPt },
           thickness: 0.45,
           color: lineColor,
         });
       }
     }
 
-    // 4. GoodNotes-style vertical margin rule
+    // 5. GoodNotes-style vertical margin rule (double red line for yellow-legal)
     if (palette.showMarginLine) {
       page.drawLine({
         start: { x: PAGE_MARGIN_LEFT_PT - 10, y: 0 },
-        end: { x: PAGE_MARGIN_LEFT_PT - 10, y: A4_HEIGHT_PT },
+        end: { x: PAGE_MARGIN_LEFT_PT - 10, y: pageHeightPt },
         thickness: 0.8,
         color: marginLineColor,
       });
+      if (palette.doubleMarginLine) {
+        page.drawLine({
+          start: { x: PAGE_MARGIN_LEFT_PT - 13, y: 0 },
+          end: { x: PAGE_MARGIN_LEFT_PT - 13, y: pageHeightPt },
+          thickness: 0.8,
+          color: marginLineColor,
+        });
+      }
     }
 
-    // 5. Batch same-style SVG paths to avoid thousands of redundant q/gs/rg/Q operators
+    // 6. Batch same-style SVG paths to avoid thousands of redundant q/gs/rg/Q operators
     const inkPathChunks: string[] = [];
     const fallbackPathChunks: string[] = [];
     for (const line of layoutPage.lines) {
@@ -242,7 +317,7 @@ export async function exportLayoutToVectorPdf(
       pdfDoc,
       page,
       inkPathChunks,
-      A4_HEIGHT_PT,
+      pageHeightPt,
       hexToRgbTuple(writerSettings.inkColor),
       penPresetConfig.opacity
     );
@@ -250,7 +325,7 @@ export async function exportLayoutToVectorPdf(
       pdfDoc,
       page,
       fallbackPathChunks,
-      A4_HEIGHT_PT,
+      pageHeightPt,
       { r: 0.58, g: 0.64, b: 0.72 },
       0.36
     );

@@ -1,10 +1,12 @@
 import { COMBINING_MARKS, NIKHAHIT } from '../data/characterPacks';
 import {
   DEFAULT_HUMANIZER_SETTINGS,
+  DEFAULT_WRITER_SETTINGS,
   type GlyphVariation,
   type HandwritingProfile,
   type HumanizerSettings,
   type OverlayBox,
+  type PageOrientation,
   type PaperTemplate,
   type PenPreset,
   type StrokePoint,
@@ -41,7 +43,21 @@ export const PAGE_MARGIN_BOTTOM_PT = 56;
 export const PAGE_MARGIN_LEFT_PT = 52;
 export const PAGE_MARGIN_RIGHT_PT = 48;
 export const GRID_CELL_SIZE_PT = 18;
+export const DOT_GRID_SPACING_PT = 18;
+export const CORNELL_CUE_WIDTH_PT = 132;
+export const CORNELL_BODY_MARGIN_LEFT_PT = CORNELL_CUE_WIDTH_PT + 16; // 148 pt
+export const CORNELL_HEADER_Y_PT = 64;
+export const CORNELL_SUMMARY_HEIGHT_PT = 104;
 export const CONTENT_WIDTH_PT = A4_WIDTH_PT - PAGE_MARGIN_LEFT_PT - PAGE_MARGIN_RIGHT_PT;
+
+export function getPageDimensionsPt(orientation: PageOrientation = 'portrait'): {
+  widthPt: number;
+  heightPt: number;
+} {
+  return orientation === 'landscape'
+    ? { widthPt: A4_HEIGHT_PT, heightPt: A4_WIDTH_PT }
+    : { widthPt: A4_WIDTH_PT, heightPt: A4_HEIGHT_PT };
+}
 
 export interface PlacedStrokePath {
   svgPath: string;
@@ -72,6 +88,8 @@ export interface LayoutLine {
 export interface LayoutPage {
   pageIndex: number; // 0-based
   pageNumber: number; // 1-based
+  widthPt: number;
+  heightPt: number;
   lines: LayoutLine[];
   ruledLineYsPt: number[];
 }
@@ -79,6 +97,9 @@ export interface LayoutPage {
 export interface LayoutDocumentResult {
   pages: LayoutPage[];
   pageCount: number;
+  pageWidthPt: number;
+  pageHeightPt: number;
+  orientation: PageOrientation;
   missingChars: string[];
   totalGlyphs: number;
   paperLineSpacingPt: number;
@@ -91,6 +112,10 @@ export interface PaperPalette {
   showHorizontalLines: boolean;
   showVerticalLines: boolean;
   showMarginLine: boolean;
+  showDots?: boolean;
+  dotColor?: string;
+  doubleMarginLine?: boolean;
+  isCornell?: boolean;
 }
 
 export function getPaperPalette(template: PaperTemplate): PaperPalette {
@@ -113,6 +138,17 @@ export function getPaperPalette(template: PaperTemplate): PaperPalette {
         showVerticalLines: false,
         showMarginLine: true,
       };
+    case 'dotted':
+      return {
+        background: '#FCFBF8',
+        lineColor: '#B8C4D8',
+        marginLineColor: '#B8C4D8',
+        showHorizontalLines: false,
+        showVerticalLines: false,
+        showMarginLine: false,
+        showDots: true,
+        dotColor: '#B8C4D8',
+      };
     case 'grid':
       return {
         background: '#FCFBF8',
@@ -121,6 +157,26 @@ export function getPaperPalette(template: PaperTemplate): PaperPalette {
         showHorizontalLines: true,
         showVerticalLines: true,
         showMarginLine: false,
+      };
+    case 'cornell':
+      return {
+        background: '#FFFFFF',
+        lineColor: '#D4DFEE',
+        marginLineColor: '#DF8B8B',
+        showHorizontalLines: true,
+        showVerticalLines: false,
+        showMarginLine: false,
+        isCornell: true,
+      };
+    case 'yellow-legal':
+      return {
+        background: '#FFF9DB',
+        lineColor: '#9AB2CC',
+        marginLineColor: '#D96B6B',
+        showHorizontalLines: true,
+        showVerticalLines: false,
+        showMarginLine: true,
+        doubleMarginLine: true,
       };
     case 'blank':
       return {
@@ -136,22 +192,32 @@ export function getPaperPalette(template: PaperTemplate): PaperPalette {
 
 export function computeRuledLineYs(
   template: PaperTemplate,
-  lineHeightPt: number
+  lineHeightPt: number,
+  pageHeightPt: number = A4_HEIGHT_PT
 ): { ys: number[]; spacing: number } {
   const spacing =
-    template === 'grid'
+    template === 'grid' || template === 'dotted'
       ? Math.max(16, Math.round(lineHeightPt / GRID_CELL_SIZE_PT) * GRID_CELL_SIZE_PT || GRID_CELL_SIZE_PT)
       : Math.max(18, lineHeightPt);
 
   const ys: number[] = [];
-  if (template === 'grid') {
-    for (let y = GRID_CELL_SIZE_PT * 2; y <= A4_HEIGHT_PT - GRID_CELL_SIZE_PT; y += GRID_CELL_SIZE_PT) {
+  if (template === 'grid' || template === 'dotted') {
+    const step = template === 'dotted' ? DOT_GRID_SPACING_PT : GRID_CELL_SIZE_PT;
+    for (let y = step * 2; y <= pageHeightPt - step; y += step) {
       ys.push(Number(y.toFixed(2)));
     }
     return { ys, spacing };
   }
 
-  for (let y = PAGE_MARGIN_TOP_PT; y <= A4_HEIGHT_PT - PAGE_MARGIN_BOTTOM_PT; y += spacing) {
+  if (template === 'cornell') {
+    const maxNotesY = pageHeightPt - CORNELL_SUMMARY_HEIGHT_PT - 4;
+    for (let y = CORNELL_HEADER_Y_PT + spacing; y <= maxNotesY; y += spacing) {
+      ys.push(Number(y.toFixed(2)));
+    }
+    return { ys, spacing };
+  }
+
+  for (let y = PAGE_MARGIN_TOP_PT; y <= pageHeightPt - PAGE_MARGIN_BOTTOM_PT; y += spacing) {
     ys.push(Number(y.toFixed(2)));
   }
   return { ys, spacing };
@@ -315,13 +381,23 @@ export function layoutDocument(
     humanizerSettings.opticalKerning ?? DEFAULT_HUMANIZER_SETTINGS.opticalKerning ?? true;
   const microMorphPercent =
     humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
+  const orientation: PageOrientation = writerSettings.pageOrientation ?? 'portrait';
+  const { widthPt: pageWidthPt, heightPt: pageHeightPt } = getPageDimensionsPt(orientation);
+  const letterSpacingPct = writerSettings.letterSpacing ?? DEFAULT_WRITER_SETTINGS.letterSpacing ?? 10;
+  const letterSpacingRatio = letterSpacingPct / 100;
+
+  const isCornell = writerSettings.paperTemplate === 'cornell';
+  const bodyMarginLeftPt = isCornell ? CORNELL_BODY_MARGIN_LEFT_PT : PAGE_MARGIN_LEFT_PT;
+  const contentWidthPt = Math.max(120, pageWidthPt - bodyMarginLeftPt - PAGE_MARGIN_RIGHT_PT);
 
   // Visual x-height scales comfortably with writer fontSize (default 18 -> ~10.8pt x-height)
   const xHeightPt = Math.max(6, writerSettings.fontSize * 0.6);
+  const letterSpacingPt = letterSpacingRatio * xHeightPt;
   const penWidthPt = Math.max(0.6, writerSettings.penWidth * (writerSettings.fontSize / 16));
   const { ys: ruledLineYsPt, spacing: paperLineSpacingPt } = computeRuledLineYs(
     writerSettings.paperTemplate,
-    writerSettings.lineHeight
+    writerSettings.lineHeight,
+    pageHeightPt
   );
 
   const lineStepPt = writerSettings.snapToLines
@@ -329,16 +405,26 @@ export function layoutDocument(
     : Math.max(writerSettings.fontSize * 1.15, writerSettings.lineHeight);
 
   const startBaselinePt = writerSettings.snapToLines
-    ? writerSettings.paperTemplate === 'grid'
+    ? writerSettings.paperTemplate === 'grid' || writerSettings.paperTemplate === 'dotted'
       ? GRID_CELL_SIZE_PT * 4
-      : ruledLineYsPt[0] ?? PAGE_MARGIN_TOP_PT
-    : PAGE_MARGIN_TOP_PT;
+      : ruledLineYsPt[0] ?? (isCornell ? CORNELL_HEADER_Y_PT + lineStepPt : PAGE_MARGIN_TOP_PT)
+    : isCornell
+      ? CORNELL_HEADER_Y_PT + lineStepPt
+      : PAGE_MARGIN_TOP_PT;
 
-  const maxBaselinePt = A4_HEIGHT_PT - PAGE_MARGIN_BOTTOM_PT;
-  const maxWidthXHeight = CONTENT_WIDTH_PT / xHeightPt;
+  const maxBaselinePt = isCornell
+    ? pageHeightPt - CORNELL_SUMMARY_HEIGHT_PT - 8
+    : pageHeightPt - PAGE_MARGIN_BOTTOM_PT;
+  const maxWidthXHeight = contentWidthPt / xHeightPt;
 
   const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
-  const measureCluster = (cluster: ThaiCluster) => shapeCluster(cluster, metricsGetter).advanceWidth;
+  const measureCluster = (cluster: ThaiCluster) => {
+    const isWhitespace = cluster.base === ' ' || cluster.base === '\t';
+    const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
+    const baseAdv = shapeCluster(cluster, metricsGetter).advanceWidth;
+    if (isWhitespace || isCombiningOnly) return baseAdv;
+    return Math.max(0.05, baseAdv + letterSpacingRatio);
+  };
   const clusterKerning = (prev: ThaiCluster, next: ThaiCluster) =>
     getOpticalKerning(prev.base, next.base, kerningEnabled);
 
@@ -346,6 +432,8 @@ export function layoutDocument(
   let currentPage: LayoutPage = {
     pageIndex: 0,
     pageNumber: 1,
+    widthPt: pageWidthPt,
+    heightPt: pageHeightPt,
     lines: [],
     ruledLineYsPt,
   };
@@ -361,6 +449,8 @@ export function layoutDocument(
       currentPage = {
         pageIndex: pages.length,
         pageNumber: pages.length + 1,
+        widthPt: pageWidthPt,
+        heightPt: pageHeightPt,
         lines: [],
         ruledLineYsPt,
       };
@@ -393,7 +483,10 @@ export function layoutDocument(
       const linePhase = rng() * Math.PI * 2;
       const lineFreq = 0.8 + rng() * 0.9;
       const marginDrift = computeMarginAndSlopeDrift(rng, humanizerSettings.marginDrift);
-      const lineStartXPt = PAGE_MARGIN_LEFT_PT + marginDrift.leftMarginOffsetPt;
+      const safeLeftOffset = isCornell
+        ? Math.max(-4, marginDrift.leftMarginOffsetPt)
+        : marginDrift.leftMarginOffsetPt;
+      const lineStartXPt = bodyMarginLeftPt + safeLeftOffset;
       let cursorXPt = lineStartXPt;
       const placedGlyphs: RenderedGlyphPlacement[] = [];
 
@@ -407,7 +500,7 @@ export function layoutDocument(
           continue;
         }
 
-        const xRatio = clamp((cursorXPt - lineStartXPt) / CONTENT_WIDTH_PT, 0, 1);
+        const xRatio = clamp((cursorXPt - lineStartXPt) / contentWidthPt, 0, 1);
         const driftPt =
           computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
           xHeightPt;
@@ -514,7 +607,10 @@ export function layoutDocument(
           : 0;
         const advancePt = isCombiningOnly
           ? 0
-          : Math.max(0.05 * xHeightPt, shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt);
+          : Math.max(
+              0.05 * xHeightPt,
+              shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt + letterSpacingPt
+            );
         cursorXPt += advancePt;
       }
 
@@ -535,6 +631,9 @@ export function layoutDocument(
   return {
     pages,
     pageCount: pages.length,
+    pageWidthPt,
+    pageHeightPt,
+    orientation,
     missingChars: Array.from(missingSet),
     totalGlyphs,
     paperLineSpacingPt,
@@ -559,7 +658,8 @@ export const OVERLAY_BOX_PADDING_BOTTOM_PT = 4;
 export function layoutOverlayBox(
   box: OverlayBox,
   profile: HandwritingProfile,
-  humanizerSettings: HumanizerSettings
+  humanizerSettings: HumanizerSettings,
+  letterSpacing: number = DEFAULT_WRITER_SETTINGS.letterSpacing ?? 10
 ): OverlayBoxLayoutResult {
   if (!box.text || box.text.trim().length === 0) {
     return { glyphs: [], lineCount: 0, overflowed: false, missingChars: [] };
@@ -578,8 +678,10 @@ export function layoutOverlayBox(
     humanizerSettings.opticalKerning ?? DEFAULT_HUMANIZER_SETTINGS.opticalKerning ?? true;
   const microMorphPercent =
     humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
+  const letterSpacingRatio = letterSpacing / 100;
 
   const xHeightPt = Math.max(5.5, box.fontSize * 0.6);
+  const letterSpacingPt = letterSpacingRatio * xHeightPt;
   const penWidthPt = Math.max(0.55, box.penWidth * (box.fontSize / 16));
   const innerWidthPt = Math.max(24, box.widthPt - OVERLAY_BOX_PADDING_X_PT * 2);
   const maxWidthXHeight = innerWidthPt / xHeightPt;
@@ -590,7 +692,13 @@ export function layoutOverlayBox(
   const maxLeftShiftPt = Math.min(2.5, Math.max(0, OVERLAY_BOX_PADDING_X_PT - 2));
 
   const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
-  const measureCluster = (cluster: ThaiCluster) => shapeCluster(cluster, metricsGetter).advanceWidth;
+  const measureCluster = (cluster: ThaiCluster) => {
+    const isWhitespace = cluster.base === ' ' || cluster.base === '\t';
+    const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
+    const baseAdv = shapeCluster(cluster, metricsGetter).advanceWidth;
+    if (isWhitespace || isCombiningOnly) return baseAdv;
+    return Math.max(0.05, baseAdv + letterSpacingRatio);
+  };
   const clusterKerning = (prev: ThaiCluster, next: ThaiCluster) =>
     getOpticalKerning(prev.base, next.base, kerningEnabled);
 
@@ -757,7 +865,10 @@ export function layoutOverlayBox(
           : 0;
         cursorXPt += isCombiningOnly
           ? 0
-          : Math.max(0.05 * xHeightPt, shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt);
+          : Math.max(
+              0.05 * xHeightPt,
+              shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt + letterSpacingPt
+            );
       }
 
       currentBaselinePt += lineStepPt;

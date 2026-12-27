@@ -50,9 +50,18 @@ describe('layoutEngine & pdfExporter — multi-page A4 Vector PDF', () => {
     expect(firstSize.height).toBeCloseTo(A4_HEIGHT_PT, 1);
   });
 
-  it('exports cleanly for all four paper templates', async () => {
+  it('exports cleanly for all seven GoodNotes paper templates and shifts Cornell body past cue divider (AC-3)', async () => {
+    const { CORNELL_CUE_WIDTH_PT } = await import('../src/engine/layoutEngine');
     const profile = createSampleProfile();
-    const templates: PaperTemplate[] = ['lined-cream', 'lined-white', 'grid', 'blank'];
+    const templates: PaperTemplate[] = [
+      'lined-cream',
+      'lined-white',
+      'dotted',
+      'grid',
+      'cornell',
+      'yellow-legal',
+      'blank',
+    ];
 
     for (const paperTemplate of templates) {
       const settings = { ...DEFAULT_WRITER_SETTINGS, paperTemplate };
@@ -62,11 +71,62 @@ describe('layoutEngine & pdfExporter — multi-page A4 Vector PDF', () => {
         settings,
         DEFAULT_HUMANIZER_SETTINGS
       );
+      if (paperTemplate === 'cornell') {
+        const firstBase = layout.pages[0].lines[0].glyphs.find((g) => g.role === 'base')!;
+        expect(firstBase.xPt).toBeGreaterThan(CORNELL_CUE_WIDTH_PT);
+      }
       const pdfBytes = await exportLayoutToVectorPdf(layout, settings);
       expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe('%PDF-');
       const loaded = await PDFDocument.load(pdfBytes);
       expect(loaded.getPageCount()).toBe(1);
     }
+  });
+
+  it('supports A4 landscape (841.89 x 595.28 pt) and portrait (595.28 x 841.89 pt) under 1 MB (AC-2)', async () => {
+    const { getPageDimensionsPt } = await import('../src/engine/layoutEngine');
+    const profile = createSampleProfile();
+
+    expect(getPageDimensionsPt('portrait')).toEqual({
+      widthPt: A4_WIDTH_PT,
+      heightPt: A4_HEIGHT_PT,
+    });
+    expect(getPageDimensionsPt('landscape')).toEqual({
+      widthPt: A4_HEIGHT_PT,
+      heightPt: A4_WIDTH_PT,
+    });
+
+    const landscapeSettings = { ...DEFAULT_WRITER_SETTINGS, pageOrientation: 'landscape' as const };
+    const landscapeLayout = layoutDocument(
+      SAMPLE_THAI_PARAGRAPH,
+      profile,
+      landscapeSettings,
+      DEFAULT_HUMANIZER_SETTINGS
+    );
+    expect(landscapeLayout.pageWidthPt).toBeCloseTo(A4_HEIGHT_PT, 2);
+    expect(landscapeLayout.pageHeightPt).toBeCloseTo(A4_WIDTH_PT, 2);
+    expect(landscapeLayout.pages[0].widthPt).toBeCloseTo(841.89, 2);
+    expect(landscapeLayout.pages[0].heightPt).toBeCloseTo(595.28, 2);
+
+    const landscapePdf = await exportLayoutToVectorPdf(landscapeLayout, landscapeSettings);
+    expect(landscapePdf.byteLength).toBeLessThan(1_048_576);
+    const loadedLandscape = await PDFDocument.load(landscapePdf);
+    const lSize = loadedLandscape.getPage(0).getSize();
+    expect(lSize.width).toBeCloseTo(841.89, 1);
+    expect(lSize.height).toBeCloseTo(595.28, 1);
+
+    const portraitSettings = { ...DEFAULT_WRITER_SETTINGS, pageOrientation: 'portrait' as const };
+    const portraitLayout = layoutDocument(
+      SAMPLE_THAI_PARAGRAPH,
+      profile,
+      portraitSettings,
+      DEFAULT_HUMANIZER_SETTINGS
+    );
+    const portraitPdf = await exportLayoutToVectorPdf(portraitLayout, portraitSettings);
+    expect(portraitPdf.byteLength).toBeLessThan(1_048_576);
+    const loadedPortrait = await PDFDocument.load(portraitPdf);
+    const pSize = loadedPortrait.getPage(0).getSize();
+    expect(pSize.width).toBeCloseTo(595.28, 1);
+    expect(pSize.height).toBeCloseTo(841.89, 1);
   });
 
   it('handles untrained characters with non-blocking fallback strokes without crashing', async () => {

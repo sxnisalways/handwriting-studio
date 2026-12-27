@@ -103,19 +103,30 @@ describe('profileDb — non-destructive safety & auto-snapshot backup/restore', 
     expect(await loadBackupSnapshot()).toBeNull();
   });
 
-  it('preserves all 136 legacy v1 characters verbatim while exposing 9 new empty punctuation slots (AC-1)', async () => {
-    const { ALL_PACK_CHARS, DIGITS_AND_PUNCTUATION } = await import('../src/data/characterPacks');
+  it('preserves all 136 legacy v1 characters verbatim while exposing 9 new punctuation slots and ฤ (AC-1)', async () => {
+    const {
+      ALL_PACK_CHARS,
+      CORE_THAI_CHARS,
+      DIGITS_AND_PUNCTUATION,
+      THAI_VOWELS_AND_MARKS,
+    } = await import('../src/data/characterPacks');
     const { exportProfileJson, importProfileJson } = await import('../src/storage/profileDb');
 
     const newPunct = ['!', '"', "'", '%', '+', '=', '&', 'ฯ', '฿'];
     expect(DIGITS_AND_PUNCTUATION).toHaveLength(27);
-    expect(ALL_PACK_CHARS).toHaveLength(145);
+    expect(THAI_VOWELS_AND_MARKS).toHaveLength(23);
+    expect(THAI_VOWELS_AND_MARKS[THAI_VOWELS_AND_MARKS.length - 1]).toBe('ฤ');
+    expect(CORE_THAI_CHARS).toHaveLength(94);
+    expect(ALL_PACK_CHARS).toHaveLength(146);
     expect(DIGITS_AND_PUNCTUATION.slice(-9)).toEqual(newPunct);
 
-    const legacyChars = ALL_PACK_CHARS.filter((ch) => !newPunct.includes(ch));
-    expect(legacyChars).toHaveLength(136);
+    const legacy145Chars = ALL_PACK_CHARS.filter((ch) => ch !== 'ฤ');
+    expect(legacy145Chars).toHaveLength(145);
 
-    const legacyProfile = makeMiniProfile(legacyChars, 'legacy-136-v1');
+    const legacy136Chars = legacy145Chars.filter((ch) => !newPunct.includes(ch));
+    expect(legacy136Chars).toHaveLength(136);
+
+    const legacyProfile = makeMiniProfile(legacy136Chars, 'legacy-136-v1');
     const json = exportProfileJson(legacyProfile);
     const parsed = importProfileJson(json);
 
@@ -123,20 +134,26 @@ describe('profileDb — non-destructive safety & auto-snapshot backup/restore', 
     expect(parsed.id).toBe('legacy-136-v1');
     expect(countSavedGlyphs(parsed)).toBe(136);
 
-    for (const ch of legacyChars) {
+    for (const ch of legacy136Chars) {
       expect(parsed.glyphs[ch]).toHaveLength(1);
       expect(parsed.glyphs[ch][0].strokes).toEqual(legacyProfile.glyphs[ch][0].strokes);
     }
 
-    for (const ch of newPunct) {
+    for (const ch of [...newPunct, 'ฤ']) {
       expect(parsed.glyphs[ch]).toBeUndefined();
     }
+
+    // Verify 145-char legacy profile also imports verbatim and leaves ฤ empty and ready to train
+    const legacy145Profile = makeMiniProfile(legacy145Chars, 'legacy-145-v1');
+    const parsed145 = importProfileJson(exportProfileJson(legacy145Profile));
+    expect(countSavedGlyphs(parsed145)).toBe(145);
+    expect(parsed145.glyphs['ฤ']).toBeUndefined();
 
     // Also verify saving/reloading through profileDb preserves all 136 verbatim
     await saveProfile(parsed);
     const reloaded = await loadProfile();
     expect(countSavedGlyphs(reloaded)).toBe(136);
-    for (const ch of newPunct) {
+    for (const ch of [...newPunct, 'ฤ']) {
       expect(reloaded.glyphs[ch]).toBeUndefined();
     }
   });

@@ -22,7 +22,9 @@ export const PagePreviewCanvas: React.FC<PagePreviewCanvasProps> = ({
 
     const draw = () => {
       const available = wrapper.getBoundingClientRect().width;
-      const targetWidth = Math.max(240, Math.min(620, available - 4));
+      const isLandscape = page.widthPt > page.heightPt;
+      const maxCap = isLandscape ? 780 : 620;
+      const targetWidth = Math.max(240, Math.min(maxCap, available - 4));
       renderPageToCanvas(canvas, page, writerSettings, targetWidth);
     };
 

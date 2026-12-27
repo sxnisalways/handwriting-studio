@@ -2,6 +2,10 @@ import { getPenPresetConfig, type WriterSettings } from '../types/handwriting';
 import {
   A4_HEIGHT_PT,
   A4_WIDTH_PT,
+  CORNELL_CUE_WIDTH_PT,
+  CORNELL_HEADER_Y_PT,
+  CORNELL_SUMMARY_HEIGHT_PT,
+  DOT_GRID_SPACING_PT,
   GRID_CELL_SIZE_PT,
   PAGE_MARGIN_LEFT_PT,
   getPaperPalette,
@@ -14,9 +18,11 @@ export function renderPageToCanvas(
   writerSettings: WriterSettings,
   displayWidthPx: number
 ): void {
+  const pageWidthPt = page.widthPt || A4_WIDTH_PT;
+  const pageHeightPt = page.heightPt || A4_HEIGHT_PT;
   const safeWidth = Math.max(240, Math.round(displayWidthPx));
-  const scale = safeWidth / A4_WIDTH_PT;
-  const displayHeightPx = Math.round(A4_HEIGHT_PT * scale);
+  const scale = safeWidth / pageWidthPt;
+  const displayHeightPx = Math.round(pageHeightPt * scale);
   const dpr = typeof window !== 'undefined' ? Math.min(2.5, window.devicePixelRatio || 1) : 1;
 
   canvas.width = Math.round(safeWidth * dpr);
@@ -33,16 +39,74 @@ export function renderPageToCanvas(
 
   // Paper background
   ctx.fillStyle = palette.background;
-  ctx.fillRect(0, 0, A4_WIDTH_PT, A4_HEIGHT_PT);
+  ctx.fillRect(0, 0, pageWidthPt, pageHeightPt);
 
-  // Horizontal ruled or grid lines
-  if (palette.showHorizontalLines) {
+  // Dotted GoodNotes paper template (18 pt dot grid)
+  if (palette.showDots) {
+    ctx.fillStyle = palette.dotColor ?? palette.lineColor;
+    for (let y = DOT_GRID_SPACING_PT * 2; y <= pageHeightPt - DOT_GRID_SPACING_PT; y += DOT_GRID_SPACING_PT) {
+      for (let x = DOT_GRID_SPACING_PT; x < pageWidthPt; x += DOT_GRID_SPACING_PT) {
+        ctx.beginPath();
+        ctx.arc(x, y, 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Cornell Notes structure (header bar, cue column divider, summary band, ruled notes lines)
+  if (palette.isCornell) {
+    const summaryTopY = pageHeightPt - CORNELL_SUMMARY_HEIGHT_PT;
+
+    // Subtle header rule
+    ctx.strokeStyle = palette.marginLineColor;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(0, CORNELL_HEADER_Y_PT);
+    ctx.lineTo(pageWidthPt, CORNELL_HEADER_Y_PT);
+    ctx.stroke();
+
+    // Horizontal ruled lines strictly inside the notes body (right of cue divider)
+    ctx.strokeStyle = palette.lineColor;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    for (const y of page.ruledLineYsPt) {
+      if (y > CORNELL_HEADER_Y_PT && y < summaryTopY) {
+        ctx.moveTo(CORNELL_CUE_WIDTH_PT, y);
+        ctx.lineTo(pageWidthPt, y);
+      }
+    }
+    ctx.stroke();
+
+    // Cue column vertical divider
+    ctx.strokeStyle = palette.marginLineColor;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(CORNELL_CUE_WIDTH_PT, CORNELL_HEADER_Y_PT);
+    ctx.lineTo(CORNELL_CUE_WIDTH_PT, summaryTopY);
+    ctx.stroke();
+
+    // Bottom summary divider
+    ctx.beginPath();
+    ctx.moveTo(0, summaryTopY);
+    ctx.lineTo(pageWidthPt, summaryTopY);
+    ctx.stroke();
+
+    // Subtle section labels
+    ctx.fillStyle = '#9AA5B4';
+    ctx.font = '600 8px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('TITLE / DATE', 24, CORNELL_HEADER_Y_PT - 14);
+    ctx.fillText('CUES', 24, CORNELL_HEADER_Y_PT + 16);
+    ctx.fillText('NOTES', CORNELL_CUE_WIDTH_PT + 16, CORNELL_HEADER_Y_PT + 16);
+    ctx.fillText('SUMMARY', 24, summaryTopY + 16);
+  } else if (palette.showHorizontalLines) {
+    // Horizontal ruled or grid lines
     ctx.strokeStyle = palette.lineColor;
     ctx.lineWidth = writerSettings.paperTemplate === 'grid' ? 0.55 : 0.7;
     ctx.beginPath();
     for (const y of page.ruledLineYsPt) {
       ctx.moveTo(0, y);
-      ctx.lineTo(A4_WIDTH_PT, y);
+      ctx.lineTo(pageWidthPt, y);
     }
     ctx.stroke();
   }
@@ -52,20 +116,24 @@ export function renderPageToCanvas(
     ctx.strokeStyle = palette.lineColor;
     ctx.lineWidth = 0.55;
     ctx.beginPath();
-    for (let x = GRID_CELL_SIZE_PT; x < A4_WIDTH_PT; x += GRID_CELL_SIZE_PT) {
+    for (let x = GRID_CELL_SIZE_PT; x < pageWidthPt; x += GRID_CELL_SIZE_PT) {
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, A4_HEIGHT_PT);
+      ctx.lineTo(x, pageHeightPt);
     }
     ctx.stroke();
   }
 
-  // Classic GoodNotes left margin line
+  // Classic GoodNotes left margin line (double red rule for yellow legal pad)
   if (palette.showMarginLine) {
     ctx.strokeStyle = palette.marginLineColor;
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(PAGE_MARGIN_LEFT_PT - 10, 0);
-    ctx.lineTo(PAGE_MARGIN_LEFT_PT - 10, A4_HEIGHT_PT);
+    ctx.lineTo(PAGE_MARGIN_LEFT_PT - 10, pageHeightPt);
+    if (palette.doubleMarginLine) {
+      ctx.moveTo(PAGE_MARGIN_LEFT_PT - 13, 0);
+      ctx.lineTo(PAGE_MARGIN_LEFT_PT - 13, pageHeightPt);
+    }
     ctx.stroke();
   }
 
@@ -73,7 +141,7 @@ export function renderPageToCanvas(
   ctx.fillStyle = '#94A3B8';
   ctx.font = '9px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(`- ${page.pageNumber} -`, A4_WIDTH_PT / 2, A4_HEIGHT_PT - 22);
+  ctx.fillText(`- ${page.pageNumber} -`, pageWidthPt / 2, pageHeightPt - 22);
 
   // Draw glyph vector outlines
   const inkColor = writerSettings.inkColor;

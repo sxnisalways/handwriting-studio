@@ -13,6 +13,7 @@ export const THAI_CONSONANTS = [
 export const THAI_VOWELS_AND_MARKS = [
   'ะ', 'ั', 'า', 'ำ', 'ิ', 'ี', 'ึ', 'ื', 'ุ', 'ู', 'เ',
   'แ', 'โ', 'ใ', 'ไ', '็', '่', '้', '๊', '๋', '์', 'ๆ',
+  'ฤ',
 ];
 
 export const DIGITS_AND_PUNCTUATION = [
@@ -39,7 +40,7 @@ export const CHARACTER_PACKS: CharacterPack[] = [
   },
   {
     id: 'thai-vowels-marks',
-    labelTh: 'สระและวรรณยุกต์ (22)',
+    labelTh: 'สระและวรรณยุกต์ (23)',
     labelEn: 'Vowels & Tones',
     shortLabelTh: 'สระ/วรรณยุกต์',
     chars: THAI_VOWELS_AND_MARKS,
