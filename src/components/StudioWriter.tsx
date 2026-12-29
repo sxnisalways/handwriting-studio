@@ -10,6 +10,7 @@ import {
   FileText,
   FileUp,
   Plus,
+  ScanText,
   Shuffle,
   Sparkles,
   Trash2,
@@ -46,6 +47,7 @@ import {
   type WriterMode,
   type WriterSettings,
 } from '../types/handwriting';
+import { ImageToTextPanel } from './ImageToTextPanel';
 import { PagePreviewCanvas } from './PagePreviewCanvas';
 import { PdfOverlayCanvas } from './PdfOverlayCanvas';
 
@@ -85,6 +87,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
   const [currentPageIdx, setCurrentPageIdx] = useState<number>(0);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportStatus, setExportStatus] = useState<string>('');
+  const [showOcrPanel, setShowOcrPanel] = useState<boolean>(false);
 
   // PDF Overlay mode state (Phase 2)
   const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -130,6 +133,20 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
 
   const handleInsertSample = () => {
     setText(SAMPLE_THAI_PARAGRAPH);
+    setCurrentPageIdx(0);
+    setExportStatus('');
+  };
+
+  const handleOcrReplaceText = (extractedText: string) => {
+    setText(extractedText);
+    setCurrentPageIdx(0);
+    setExportStatus('');
+  };
+
+  const handleOcrAppendText = (extractedText: string) => {
+    setText((prev) =>
+      prev.trim() ? `${prev.replace(/\s+$/, '')}\n${extractedText}` : extractedText
+    );
     setCurrentPageIdx(0);
     setExportStatus('');
   };
@@ -380,16 +397,40 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 <label htmlFor="writer-textarea" className="text-sm font-bold text-[#1F2430]">
                   ข้อความที่ต้องการเขียน (Text Input)
                 </label>
-                <button
-                  type="button"
-                  data-testid="insert-sample-text-btn"
-                  onClick={handleInsertSample}
-                  className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#1A3C8B]/30 bg-[#E8EEF9] px-3 py-1.5 text-xs font-semibold text-[#1A3C8B] transition hover:bg-[#DCE6F7]"
-                >
-                  <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>ใส่ข้อความตัวอย่างภาษาไทย</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="toggle-ocr-panel-btn"
+                    aria-expanded={showOcrPanel}
+                    onClick={() => setShowOcrPanel((prev) => !prev)}
+                    className={`touch-control inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      showOcrPanel
+                        ? 'border-[#1A3C8B] bg-[#1A3C8B] text-white hover:bg-[#153173]'
+                        : 'border-[#1A3C8B]/30 bg-[#F4F7FC] text-[#1A3C8B] hover:bg-[#E8EEF9]'
+                    }`}
+                  >
+                    <ScanText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>สแกนรูปเป็นลายมือ (OCR)</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="insert-sample-text-btn"
+                    onClick={handleInsertSample}
+                    className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#1A3C8B]/30 bg-[#E8EEF9] px-3 py-1.5 text-xs font-semibold text-[#1A3C8B] transition hover:bg-[#DCE6F7]"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>ใส่ข้อความตัวอย่างภาษาไทย</span>
+                  </button>
+                </div>
               </div>
+
+              {showOcrPanel && (
+                <ImageToTextPanel
+                  onReplaceText={handleOcrReplaceText}
+                  onAppendText={handleOcrAppendText}
+                  onClose={() => setShowOcrPanel(false)}
+                />
+              )}
 
               <textarea
                 id="writer-textarea"
