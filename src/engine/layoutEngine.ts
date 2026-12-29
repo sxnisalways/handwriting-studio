@@ -30,8 +30,9 @@ import {
 } from './strokeUtils';
 import {
   getOpticalKerning,
+  sanitizeInputText,
   shapeCluster,
-  wrapParagraphClusters,
+  wrapParagraphClustersWithMeta,
   type GlyphMetrics,
   type ThaiCluster,
 } from './thaiShaper';
@@ -42,6 +43,8 @@ export const PAGE_MARGIN_TOP_PT = 64;
 export const PAGE_MARGIN_BOTTOM_PT = 56;
 export const PAGE_MARGIN_LEFT_PT = 52;
 export const PAGE_MARGIN_RIGHT_PT = 48;
+export const PAGE_MARGIN_RIGHT_NATURAL_PT = 30;
+export const PAGE_RIGHT_HARD_CLAMP_PT = 18;
 export const GRID_CELL_SIZE_PT = 18;
 export const DOT_GRID_SPACING_PT = 18;
 export const CORNELL_CUE_WIDTH_PT = 132;
@@ -52,6 +55,29 @@ export const CONTENT_WIDTH_PT = A4_WIDTH_PT - PAGE_MARGIN_LEFT_PT - PAGE_MARGIN_
 export const HEADING_SCALE = 1.16;
 export const HEADING_PEN_WIDTH_SCALE = 1.28;
 export const HEADING_UNDERLINE_COLOR = '#C62828';
+
+/**
+ * Deterministic per-line right-edge jitter in PDF points, seeded from
+ * humanizer.seed + pageIndex * 1000 + lineIndex.
+ * - Paper mode: organic [-6 pt, +12 pt]
+ * - Overlay mode: strictly <= 0 pt ([-6 pt, 0 pt]) so text never overflows the box
+ */
+export function computeLineRightEdgeJitterPt(
+  seed: number,
+  pageIndex: number,
+  lineIndex: number,
+  naturalWrap: boolean,
+  mode: 'paper' | 'overlay' = 'paper'
+): number {
+  if (!naturalWrap) return 0;
+  const lineSeed = (seed + pageIndex * 1000 + lineIndex) >>> 0;
+  const lineRng = createSeededRng(lineSeed);
+  const t = lineRng();
+  if (mode === 'overlay') {
+    return Number((-6 * t).toFixed(2));
+  }
+  return Number((-6 + 18 * t).toFixed(2));
+}
 
 export function getPageDimensionsPt(orientation: PageOrientation = 'portrait'): {
   widthPt: number;
@@ -92,12 +118,24 @@ export interface LayoutLineUnderline {
   thicknessPt: number;
 }
 
+export interface LayoutClusterSpan {
+  start: number; // UTF-16 offset in sanitized input text
+  end: number;
+  xPt: number;
+  advancePt: number;
+}
+
 export interface LayoutLine {
   lineIndex: number;
   baselineYPt: number;
   glyphs: RenderedGlyphPlacement[];
   isHeading?: boolean;
   underline?: LayoutLineUnderline;
+  sourceStart?: number;
+  sourceEnd?: number;
+  sourceText?: string;
+  advanceScale?: number;
+  clusterSpans?: LayoutClusterSpan[];
 }
 
 export interface LayoutPage {
@@ -213,7 +251,7 @@ export function computeRuledLineYs(
   const spacing =
     template === 'grid' || template === 'dotted'
       ? Math.max(16, Math.round(lineHeightPt / GRID_CELL_SIZE_PT) * GRID_CELL_SIZE_PT || GRID_CELL_SIZE_PT)
-      : Math.max(18, lineHeightPt);
+      : Math.max(16, lineHeightPt);
 
   const ys: number[] = [];
   if (template === 'grid' || template === 'dotted') {
@@ -516,8 +554,11 @@ export function layoutDocument(
   const toneHeightOffsetRatio = toneHeightOffsetPct / 100;
 
   const isCornell = writerSettings.paperTemplate === 'cornell';
+  const naturalWrap = writerSettings.naturalWrap !== false;
+  const effectiveRightMarginPt = naturalWrap ? PAGE_MARGIN_RIGHT_NATURAL_PT : PAGE_MARGIN_RIGHT_PT;
   const bodyMarginLeftPt = isCornell ? CORNELL_BODY_MARGIN_LEFT_PT : PAGE_MARGIN_LEFT_PT;
-  const contentWidthPt = Math.max(120, pageWidthPt - bodyMarginLeftPt - PAGE_MARGIN_RIGHT_PT);
+  const contentWidthPt = Math.max(120, pageWidthPt - bodyMarginLeftPt - effectiveRightMarginPt);
+  const hardRightLimitPt = pageWidthPt - PAGE_RIGHT_HARD_CLAMP_PT;
 
   // Visual x-height scales comfortably with writer fontSize (default 18 -> ~10.8pt x-height)
   const xHeightPt = Math.max(6, writerSettings.fontSize * 0.6);
@@ -587,13 +628,19 @@ export function layoutDocument(
     globalLineIndex += 1;
   };
 
-  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  const sanitizedText = sanitizeInputText(text);
+  const paragraphs = sanitizedText.split('\n');
+  let paragraphStartOffset = 0;
 
   for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
     const rawParagraph = paragraphs[pIdx];
-    const headingMatch = rawParagraph.match(/^\s*#+\s*(.*)$/);
+    const currentParagraphStart = paragraphStartOffset;
+    paragraphStartOffset += rawParagraph.length + 1; // +1 for '\n'
+
+    const headingMatch = rawParagraph.match(/^(\s*#+\s*)(.*)$/);
     const isHeading = Boolean(headingMatch);
-    const paragraph = headingMatch ? headingMatch[1] : rawParagraph;
+    const headingPrefixLen = headingMatch ? headingMatch[1].length : 0;
+    const paragraph = headingMatch ? headingMatch[2] : rawParagraph;
 
     if (paragraph.trim().length === 0) {
       slantTracker.decayLineBreak();
@@ -604,16 +651,44 @@ export function layoutDocument(
     const lineXHeightPt = isHeading ? xHeightPt * HEADING_SCALE : xHeightPt;
     const linePenWidthPt = isHeading ? penWidthPt * HEADING_PEN_WIDTH_SCALE : penWidthPt;
     const lineLetterSpacingPt = letterSpacingRatio * lineXHeightPt;
-    const lineMaxWidthXHeight = contentWidthPt / lineXHeightPt;
+    const baseLineMaxWidthPt = Math.min(contentWidthPt, hardRightLimitPt - bodyMarginLeftPt);
+    const lineMaxWidthXHeight = baseLineMaxWidthPt / lineXHeightPt;
 
-    const wrappedLines = wrapParagraphClusters(
+    const lineMaxWidthFn = (localLineIdx: number) => {
+      const jitterPt = computeLineRightEdgeJitterPt(
+        humanizerSettings.seed,
+        currentPage.pageIndex,
+        globalLineIndex + localLineIdx,
+        naturalWrap,
+        'paper'
+      );
+      // Reserve small safety margin for left margin drift so glyphs stay strictly <= pageWidth - 18 pt
+      const maxAllowablePt = Math.max(80, hardRightLimitPt - bodyMarginLeftPt - 4);
+      const targetWidthPt = clamp(baseLineMaxWidthPt + jitterPt, 80, maxAllowablePt);
+      return targetWidthPt / lineXHeightPt;
+    };
+
+    const wrappedLines = wrapParagraphClustersWithMeta(
       paragraph,
       lineMaxWidthXHeight,
       measureCluster,
-      clusterKerning
+      clusterKerning,
+      {
+        naturalWrap,
+        lineMaxWidthFn,
+        minBreakGapPt: 28,
+        maxSqueezeRatio: 0.94,
+        xHeightPt: lineXHeightPt,
+      }
     );
 
-    for (const clusters of wrappedLines) {
+    for (const wrapped of wrappedLines) {
+      const { clusters, clusterOffsets, advanceScale } = wrapped;
+      const lineAdvanceScale = clamp(advanceScale, 0.94, 1.0);
+      const sourceStart = currentParagraphStart + headingPrefixLen + wrapped.sourceStart;
+      const sourceEnd = currentParagraphStart + headingPrefixLen + wrapped.sourceEnd;
+      const sourceText = sanitizedText.slice(sourceStart, sourceEnd);
+      const clusterSpans: LayoutClusterSpan[] = [];
       slantTracker.decayLineBreak();
       const linePhase = rng() * Math.PI * 2;
       const lineFreq = 0.8 + rng() * 0.9;
@@ -628,10 +703,23 @@ export function layoutDocument(
 
       for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
         const cluster = clusters[cIdx];
+        const clusterOffset = clusterOffsets[cIdx];
+        const spanStart = currentParagraphStart + headingPrefixLen + (clusterOffset?.start ?? 0);
+        const spanEnd = currentParagraphStart + headingPrefixLen + (clusterOffset?.end ?? 0);
         if (cluster.base === ' ' || cluster.base === '\t') {
           slantTracker.decaySpace();
           const jitter = computeGlyphJitter(rng, humanizerSettings);
-          const spaceAdv = (cluster.base === '\t' ? 1.4 : 0.44) * lineXHeightPt * jitter.spacingScale;
+          const spaceAdv =
+            (cluster.base === '\t' ? 1.4 : 0.44) *
+            lineXHeightPt *
+            jitter.spacingScale *
+            lineAdvanceScale;
+          clusterSpans.push({
+            start: spanStart,
+            end: spanEnd,
+            xPt: cursorXPt,
+            advancePt: spaceAdv,
+          });
           cursorXPt += spaceAdv;
           continue;
         }
@@ -751,13 +839,22 @@ export function layoutDocument(
           : 0;
         const advanceWithoutSpacingPt = isCombiningOnly
           ? 0
-          : Math.max(0.05 * lineXHeightPt, shaped.advanceWidth * lineXHeightPt * jitter.spacingScale);
+          : Math.max(
+              0.05 * lineXHeightPt,
+              shaped.advanceWidth * lineXHeightPt * jitter.spacingScale * lineAdvanceScale
+            );
         const advancePt = isCombiningOnly
           ? 0
           : Math.max(
               0.05 * lineXHeightPt,
-              advanceWithoutSpacingPt + kernPt + lineLetterSpacingPt
+              advanceWithoutSpacingPt + (kernPt + lineLetterSpacingPt) * lineAdvanceScale
             );
+        clusterSpans.push({
+          start: spanStart,
+          end: spanEnd,
+          xPt: cursorXPt,
+          advancePt,
+        });
         lastRenderedEndXPt = Math.max(lastRenderedEndXPt, cursorXPt + advanceWithoutSpacingPt);
         cursorXPt += advancePt;
       }
@@ -766,6 +863,11 @@ export function layoutDocument(
         lineIndex: globalLineIndex,
         baselineYPt: currentBaselinePt,
         glyphs: placedGlyphs,
+        sourceStart,
+        sourceEnd,
+        sourceText,
+        advanceScale: lineAdvanceScale,
+        clusterSpans,
       };
       if (isHeading && placedGlyphs.length > 0) {
         lineObj.isHeading = true;
@@ -864,7 +966,7 @@ export function layoutOverlayBox(
     getOpticalKerning(prev.base, next.base, kerningEnabled);
 
   const placedGlyphs: RenderedGlyphPlacement[] = [];
-  const paragraphs = box.text.replace(/\r\n/g, '\n').split('\n');
+  const paragraphs = sanitizeInputText(box.text).split('\n');
   let currentBaselinePt = firstBaselinePt;
   let lineCount = 0;
   let overflowed = false;
@@ -877,14 +979,36 @@ export function layoutOverlayBox(
       continue;
     }
 
-    const wrappedLines = wrapParagraphClusters(
+    const lineMaxWidthFn = (localLineIdx: number) => {
+      // Overlay mode: jitter <= 0 only so text never overflows outside the box
+      const jitterPt = computeLineRightEdgeJitterPt(
+        boxHash >>> 0,
+        box.pageIndex,
+        lineCount + localLineIdx,
+        true,
+        'overlay'
+      );
+      const targetWidthPt = Math.max(24, innerWidthPt + jitterPt);
+      return targetWidthPt / xHeightPt;
+    };
+
+    const wrappedLines = wrapParagraphClustersWithMeta(
       paragraph,
       maxWidthXHeight,
       measureCluster,
-      clusterKerning
+      clusterKerning,
+      {
+        naturalWrap: true,
+        lineMaxWidthFn,
+        minBreakGapPt: 28,
+        maxSqueezeRatio: 0.94,
+        xHeightPt,
+      }
     );
 
-    for (const clusters of wrappedLines) {
+    for (const wrapped of wrappedLines) {
+      const { clusters, advanceScale } = wrapped;
+      const lineAdvanceScale = clamp(advanceScale, 0.94, 1.0);
       slantTracker.decayLineBreak();
       lineCount += 1;
       const isLineOverflow = currentBaselinePt > maxBaselinePt + 1;
@@ -908,7 +1032,11 @@ export function layoutOverlayBox(
         if (cluster.base === ' ' || cluster.base === '\t') {
           slantTracker.decaySpace();
           const jitter = computeGlyphJitter(rng, humanizerSettings);
-          cursorXPt += (cluster.base === '\t' ? 1.4 : 0.44) * xHeightPt * jitter.spacingScale;
+          cursorXPt +=
+            (cluster.base === '\t' ? 1.4 : 0.44) *
+            xHeightPt *
+            jitter.spacingScale *
+            lineAdvanceScale;
           continue;
         }
 
@@ -1036,7 +1164,8 @@ export function layoutOverlayBox(
           ? 0
           : Math.max(
               0.05 * xHeightPt,
-              shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt + letterSpacingPt
+              (shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt + letterSpacingPt) *
+                lineAdvanceScale
             );
       }
 

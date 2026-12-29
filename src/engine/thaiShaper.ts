@@ -24,6 +24,19 @@ export const OPENING_KERNING_CHARS = new Set(['(', '"']);
 export const CLOSING_PUNCT_KERNING_CHARS = new Set(['.', ',', '!', '?', ')']);
 
 /**
+ * Scrubs invisible Unicode characters and stray control characters that would
+ * otherwise render as tofu boxes (▯) when text is pasted from web/chat sources.
+ * Preserves \n, \t, Thai/English text, punctuation, and printable symbols.
+ */
+export function sanitizeInputText(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u009F]/g, '');
+}
+
+/**
  * Optical kerning adjustment in x-height units (negative tightens visual gap).
  * - After Thai leading vowels (เ แ โ ใ ไ) before consonants
  * - After opening brackets/quotes ( ( " )
@@ -365,79 +378,209 @@ export function segmentThaiWords(text: string): string[] {
   return text.match(/\s+|[^\s]+/g) ?? [text];
 }
 
-export function wrapParagraphClusters(
+export interface WrapParagraphOptions {
+  naturalWrap?: boolean;
+  lineMaxWidthFn?: (lineIndex: number) => number;
+  minBreakGapPt?: number;
+  maxSqueezeRatio?: number;
+  xHeightPt?: number;
+}
+
+export interface WrappedLineClusters {
+  clusters: ThaiCluster[];
+  clusterOffsets: Array<{ start: number; end: number }>;
+  advanceScale: number; // clamped to [maxSqueezeRatio, 1.0]
+  sourceStart: number;
+  sourceEnd: number;
+  maxWidthXHeight: number;
+}
+
+function measureClusterSequence(
+  clusters: ThaiCluster[],
+  measureCluster: (cluster: ThaiCluster) => number,
+  getKerning?: (prev: ThaiCluster, next: ThaiCluster) => number
+): { widths: number[]; totalWidth: number } {
+  const widths = clusters.map((cluster, idx) => {
+    const baseW = measureCluster(cluster);
+    if (getKerning && idx < clusters.length - 1) {
+      return Math.max(0.05, baseW + getKerning(cluster, clusters[idx + 1]));
+    }
+    return baseW;
+  });
+  const totalWidth = widths.reduce((sum, w) => sum + w, 0);
+  return { widths, totalWidth };
+}
+
+export function wrapParagraphClustersWithMeta(
   paragraph: string,
   maxWidthXHeight: number,
   measureCluster: (cluster: ThaiCluster) => number,
-  getKerning?: (prev: ThaiCluster, next: ThaiCluster) => number
-): ThaiCluster[][] {
-  if (!paragraph) return [[]];
+  getKerning?: (prev: ThaiCluster, next: ThaiCluster) => number,
+  options?: WrapParagraphOptions
+): WrappedLineClusters[] {
+  if (!paragraph) {
+    const safeMaxWidth = Math.max(2, options?.lineMaxWidthFn ? options.lineMaxWidthFn(0) : maxWidthXHeight);
+    return [
+      {
+        clusters: [],
+        clusterOffsets: [],
+        advanceScale: 1,
+        sourceStart: 0,
+        sourceEnd: 0,
+        maxWidthXHeight: safeMaxWidth,
+      },
+    ];
+  }
 
-  const safeMaxWidth = Math.max(2, maxWidthXHeight);
+  const naturalWrap = options?.naturalWrap ?? false;
+  const maxSqueezeRatio = Math.max(0.85, Math.min(1, options?.maxSqueezeRatio ?? 0.94));
+  const minBreakGapPt = options?.minBreakGapPt ?? 28;
+  const xHeightPt = Math.max(1, options?.xHeightPt ?? 10.8);
+  const minBreakGapXHeight = minBreakGapPt / xHeightPt;
+
+  const getLineMaxWidth = (lineIndex: number) =>
+    Math.max(2, options?.lineMaxWidthFn ? options.lineMaxWidthFn(lineIndex) : maxWidthXHeight);
+
   const words = segmentThaiWords(paragraph);
-  const lines: ThaiCluster[][] = [];
+  const lines: WrappedLineClusters[] = [];
   let currentLine: ThaiCluster[] = [];
+  let currentOffsets: Array<{ start: number; end: number }> = [];
   let currentWidth = 0;
+  let currentAdvanceScale = 1;
+  let cursorOffset = 0;
 
   const flushLine = () => {
     while (currentLine.length > 0 && /^\s+$/.test(currentLine[currentLine.length - 1].raw)) {
       currentLine.pop();
+      currentOffsets.pop();
     }
-    lines.push(currentLine);
+    const lineMaxWidth = getLineMaxWidth(lines.length);
+    const sourceStart = currentOffsets.length > 0 ? currentOffsets[0].start : cursorOffset;
+    const sourceEnd =
+      currentOffsets.length > 0 ? currentOffsets[currentOffsets.length - 1].end : sourceStart;
+    lines.push({
+      clusters: currentLine,
+      clusterOffsets: currentOffsets,
+      advanceScale: Math.max(maxSqueezeRatio, Math.min(1, Number(currentAdvanceScale.toFixed(4)))),
+      sourceStart,
+      sourceEnd,
+      maxWidthXHeight: lineMaxWidth,
+    });
     currentLine = [];
+    currentOffsets = [];
     currentWidth = 0;
+    currentAdvanceScale = 1;
   };
 
   for (const word of words) {
     const isWhitespace = /^\s+$/.test(word);
     const wordClusters = clusterThaiText(word);
-    const clusterWidths = wordClusters.map((cluster, idx) => {
-      const baseW = measureCluster(cluster);
-      if (getKerning && idx < wordClusters.length - 1) {
-        return Math.max(0.05, baseW + getKerning(cluster, wordClusters[idx + 1]));
+    const wordOffsets: Array<{ start: number; end: number }> = [];
+    let localOff = cursorOffset;
+    for (const c of wordClusters) {
+      wordOffsets.push({ start: localOff, end: localOff + c.raw.length });
+      localOff += c.raw.length;
+    }
+    cursorOffset = localOff;
+
+    // Queue allows grapheme-cluster-safe split tails to flow onto the next line seamlessly
+    let pendingClusters = wordClusters;
+    let pendingOffsets = wordOffsets;
+
+    while (pendingClusters.length > 0) {
+      const lineMaxWidth = getLineMaxWidth(lines.length);
+      const { widths: clusterWidths, totalWidth: wordWidth } = measureClusterSequence(
+        pendingClusters,
+        measureCluster,
+        getKerning
+      );
+      const joinKern =
+        getKerning && currentLine.length > 0 && pendingClusters.length > 0
+          ? getKerning(currentLine[currentLine.length - 1], pendingClusters[0])
+          : 0;
+
+      // Strip leading whitespace on a fresh wrapped line
+      if (currentLine.length === 0 && isWhitespace) {
+        break;
       }
-      return baseW;
-    });
-    const wordWidth = clusterWidths.reduce((sum, w) => sum + w, 0);
-    const joinKern =
-      getKerning && currentLine.length > 0 && wordClusters.length > 0
-        ? getKerning(currentLine[currentLine.length - 1], wordClusters[0])
-        : 0;
 
-    // Strip leading whitespace on a fresh wrapped line
-    if (currentLine.length === 0 && isWhitespace) {
-      continue;
-    }
+      if (currentWidth + joinKern + wordWidth <= lineMaxWidth) {
+        currentLine.push(...pendingClusters);
+        currentOffsets.push(...pendingOffsets);
+        currentWidth += joinKern + wordWidth;
+        break;
+      }
 
-    if (currentWidth + joinKern + wordWidth <= safeMaxWidth) {
-      currentLine.push(...wordClusters);
-      currentWidth += joinKern + wordWidth;
-      continue;
-    }
+      // Natural right-edge wrapping: 1) Micro-squeeze fit, 2) Grapheme-cluster-safe break
+      if (naturalWrap && !isWhitespace && currentLine.length > 0) {
+        const neededTotal = currentWidth + joinKern + wordWidth;
+        const ratio = neededTotal > 0 ? lineMaxWidth / neededTotal : 1;
 
-    if (currentLine.length > 0) {
-      flushLine();
-      if (isWhitespace) {
+        // 1. Micro-squeeze fit (first try): keep whole word if advance scale stays >= 0.94
+        if (ratio >= maxSqueezeRatio && ratio < 1) {
+          currentLine.push(...pendingClusters);
+          currentOffsets.push(...pendingOffsets);
+          currentWidth = neededTotal;
+          currentAdvanceScale = Math.max(maxSqueezeRatio, ratio);
+          flushLine();
+          break;
+        }
+
+        // 2. Grapheme-cluster-safe break (second try): split word if trailing gap >= minBreakGapPt and word >= 4 clusters
+        const remainingGap = lineMaxWidth - currentWidth;
+        if (remainingGap >= minBreakGapXHeight && pendingClusters.length >= 4) {
+          let running = currentWidth + joinKern;
+          let bestSplitIdx = -1;
+          // Ensure at least 2 clusters stay on current line and at least 2 carry over
+          for (let i = 0; i <= pendingClusters.length - 3; i++) {
+            running += clusterWidths[i];
+            const count = i + 1;
+            if (running <= lineMaxWidth && count >= 2) {
+              bestSplitIdx = count;
+            }
+          }
+          if (bestSplitIdx >= 2 && pendingClusters.length - bestSplitIdx >= 2) {
+            currentLine.push(...pendingClusters.slice(0, bestSplitIdx));
+            currentOffsets.push(...pendingOffsets.slice(0, bestSplitIdx));
+            currentWidth = lineMaxWidth;
+            flushLine();
+            pendingClusters = pendingClusters.slice(bestSplitIdx);
+            pendingOffsets = pendingOffsets.slice(bestSplitIdx);
+            continue;
+          }
+        }
+      }
+
+      if (currentLine.length > 0) {
+        flushLine();
+        if (isWhitespace) {
+          break;
+        }
         continue;
       }
-    }
 
-    // Word fits on a fresh line without breaking mid-word
-    if (wordWidth <= safeMaxWidth) {
-      currentLine.push(...wordClusters);
-      currentWidth = wordWidth;
-      continue;
-    }
-
-    // Emergency fallback: only break within a single word if it is wider than the full line
-    for (let i = 0; i < wordClusters.length; i++) {
-      const cluster = wordClusters[i];
-      const cw = clusterWidths[i];
-      if (currentLine.length > 0 && currentWidth + cw > safeMaxWidth) {
-        flushLine();
+      // Word fits on a fresh line without breaking mid-word
+      if (wordWidth <= lineMaxWidth) {
+        currentLine.push(...pendingClusters);
+        currentOffsets.push(...pendingOffsets);
+        currentWidth = wordWidth;
+        break;
       }
-      currentLine.push(cluster);
-      currentWidth += cw;
+
+      // Emergency fallback: only break within a single word if it is wider than the full line
+      for (let i = 0; i < pendingClusters.length; i++) {
+        const cluster = pendingClusters[i];
+        const offset = pendingOffsets[i];
+        const cw = clusterWidths[i];
+        const activeMaxWidth = getLineMaxWidth(lines.length);
+        if (currentLine.length > 0 && currentWidth + cw > activeMaxWidth) {
+          flushLine();
+        }
+        currentLine.push(cluster);
+        currentOffsets.push(offset);
+        currentWidth += cw;
+      }
+      break;
     }
   }
 
@@ -446,4 +589,20 @@ export function wrapParagraphClusters(
   }
 
   return lines;
+}
+
+export function wrapParagraphClusters(
+  paragraph: string,
+  maxWidthXHeight: number,
+  measureCluster: (cluster: ThaiCluster) => number,
+  getKerning?: (prev: ThaiCluster, next: ThaiCluster) => number,
+  options?: WrapParagraphOptions
+): ThaiCluster[][] {
+  return wrapParagraphClustersWithMeta(
+    paragraph,
+    maxWidthXHeight,
+    measureCluster,
+    getKerning,
+    options
+  ).map((line) => line.clusters);
 }

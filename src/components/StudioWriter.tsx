@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  CornerDownLeft,
   FileDown,
   FilePlus2,
   FileText,
@@ -15,6 +16,7 @@ import {
   Shuffle,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   SAMPLE_THAI_PARAGRAPH,
@@ -27,6 +29,7 @@ import {
   layoutDocument,
   layoutOverlayBox,
 } from '../engine/layoutEngine';
+import { sanitizeInputText } from '../engine/thaiShaper';
 import {
   exportLayoutToVectorPdf,
   exportOverlayToVectorPdf,
@@ -54,8 +57,9 @@ import {
   type WriterMode,
   type WriterSettings,
 } from '../types/handwriting';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ImageToTextPanel } from './ImageToTextPanel';
-import { PagePreviewCanvas } from './PagePreviewCanvas';
+import { PagePreviewCanvas, type TapLineInfo } from './PagePreviewCanvas';
 import { PdfOverlayCanvas } from './PdfOverlayCanvas';
 
 interface StudioWriterProps {
@@ -97,6 +101,15 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
   const [isExportingSticker, setIsExportingSticker] = useState<boolean>(false);
   const [stickerStatus, setStickerStatus] = useState<string>('');
   const [showOcrPanel, setShowOcrPanel] = useState<boolean>(false);
+  const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
+  const [quickEditLine, setQuickEditLine] = useState<{
+    lineIndex: number;
+    sourceStart: number;
+    sourceEnd: number;
+    text: string;
+  } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const quickEditorRef = useRef<HTMLInputElement | null>(null);
 
   // PDF Overlay mode state (Phase 2)
   const pdfFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -144,12 +157,14 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
 
   const handleInsertSample = () => {
     setText(SAMPLE_THAI_PARAGRAPH);
+    setQuickEditLine(null);
     setCurrentPageIdx(0);
     setExportStatus('');
   };
 
   const handleOcrReplaceText = (extractedText: string) => {
     setText(extractedText);
+    setQuickEditLine(null);
     setCurrentPageIdx(0);
     setExportStatus('');
   };
@@ -158,8 +173,102 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
     setText((prev) =>
       prev.trim() ? `${prev.replace(/\s+$/, '')}\n${extractedText}` : extractedText
     );
+    setQuickEditLine(null);
     setCurrentPageIdx(0);
     setExportStatus('');
+  };
+
+  const handleConfirmClearText = () => {
+    setText('');
+    setQuickEditLine(null);
+    setCurrentPageIdx(0);
+    setExportStatus('');
+    setShowClearConfirm(false);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+  };
+
+  const handleTapPreviewPosition = (charIndex: number, lineInfo: TapLineInfo) => {
+    const sanitized = sanitizeInputText(text);
+    const safeStart = Math.max(0, Math.min(lineInfo.sourceStart, sanitized.length));
+    const safeEnd = Math.max(safeStart, Math.min(lineInfo.sourceEnd, sanitized.length));
+    const safeCaret = Math.max(safeStart, Math.min(charIndex, safeEnd));
+    const lineSlice = sanitized.slice(safeStart, safeEnd);
+
+    if (sanitized !== text) {
+      setText(sanitized);
+    }
+
+    setQuickEditLine({
+      lineIndex: lineInfo.lineIndex,
+      sourceStart: safeStart,
+      sourceEnd: safeEnd,
+      text: lineSlice,
+    });
+
+    const ta = textareaRef.current;
+    if (ta) {
+      ta.focus();
+      try {
+        ta.setSelectionRange(safeCaret, safeCaret);
+      } catch {
+        // Ignore if selection range fails on unsupported element state
+      }
+      const lineBefore = sanitized.slice(0, safeCaret).split('\n').length - 1;
+      const totalLines = Math.max(1, sanitized.split('\n').length);
+      const targetScrollTop = Math.max(
+        0,
+        (lineBefore / totalLines) * Math.max(0, ta.scrollHeight - ta.clientHeight)
+      );
+      if (typeof ta.scrollTo === 'function') {
+        ta.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+      } else {
+        ta.scrollTop = targetScrollTop;
+      }
+    }
+  };
+
+  const handleQuickEditChange = (nextLineText: string) => {
+    if (!quickEditLine) return;
+    const sanitizedCurrent = sanitizeInputText(text);
+    const safeStart = Math.max(0, Math.min(quickEditLine.sourceStart, sanitizedCurrent.length));
+    const safeEnd = Math.max(safeStart, Math.min(quickEditLine.sourceEnd, sanitizedCurrent.length));
+    const updatedFull =
+      sanitizedCurrent.slice(0, safeStart) + nextLineText + sanitizedCurrent.slice(safeEnd);
+    setText(updatedFull);
+    setQuickEditLine({
+      lineIndex: quickEditLine.lineIndex,
+      sourceStart: safeStart,
+      sourceEnd: safeStart + nextLineText.length,
+      text: nextLineText,
+    });
+  };
+
+  const handleQuickEditBreakLine = () => {
+    if (!quickEditLine) return;
+    const inputEl = quickEditorRef.current;
+    const caretPos =
+      inputEl && typeof inputEl.selectionStart === 'number'
+        ? inputEl.selectionStart
+        : quickEditLine.text.length;
+    const sanitizedCurrent = sanitizeInputText(text);
+    const safeStart = Math.max(0, Math.min(quickEditLine.sourceStart, sanitizedCurrent.length));
+    const safeEnd = Math.max(safeStart, Math.min(quickEditLine.sourceEnd, sanitizedCurrent.length));
+    const splitPos = safeStart + Math.max(0, Math.min(caretPos, quickEditLine.text.length));
+    const updatedFull =
+      sanitizedCurrent.slice(0, splitPos) + '\n' + sanitizedCurrent.slice(splitPos);
+    const newHead = sanitizedCurrent.slice(safeStart, splitPos);
+    setText(updatedFull);
+    setQuickEditLine({
+      lineIndex: quickEditLine.lineIndex,
+      sourceStart: safeStart,
+      sourceEnd: Math.min(safeEnd, splitPos),
+      text: newHead,
+    });
+    requestAnimationFrame(() => {
+      quickEditorRef.current?.focus();
+    });
   };
 
   const handleRerandomize = () => {
@@ -528,6 +637,16 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>ใส่ข้อความตัวอย่างภาษาไทย</span>
                   </button>
+                  <button
+                    type="button"
+                    data-testid="clear-text-btn"
+                    disabled={text.trim().length === 0}
+                    onClick={() => setShowClearConfirm(true)}
+                    className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>ล้างข้อความ</span>
+                  </button>
                 </div>
               </div>
 
@@ -540,12 +659,14 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
               )}
 
               <textarea
+                ref={textareaRef}
                 id="writer-textarea"
                 data-testid="writer-textarea"
                 rows={7}
                 value={text}
                 onChange={(e) => {
                   setText(e.target.value);
+                  setQuickEditLine(null);
                   setCurrentPageIdx(0);
                 }}
                 placeholder="วางข้อความภาษาไทยหรือภาษาอังกฤษยาวๆ ที่นี่..."
@@ -789,9 +910,10 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     </div>
                     <input
                       type="range"
-                      min={20}
+                      data-testid="slider-line-height"
+                      min={16}
                       max={42}
-                      step={1}
+                      step={0.5}
                       value={writerSettings.lineHeight}
                       onChange={(e) =>
                         setWriterSettings((prev) => ({ ...prev, lineHeight: Number(e.target.value) }))
@@ -801,10 +923,11 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   </label>
                   <div className="flex flex-wrap gap-1" role="group" aria-label="GoodNotes Line-Spacing Presets">
                     {[
-                      { pt: 24, label: '24 แคบ' },
-                      { pt: 28, label: '28 GN' },
+                      { pt: 17.5, label: '17.5 แคบ' },
+                      { pt: 23, label: '23 GN' },
+                      { pt: 25, label: '25 กว้าง' },
+                      { pt: 28, label: '28' },
                       { pt: 32, label: '32' },
-                      { pt: 36, label: '36 กว้าง' },
                     ].map((preset) => {
                       const active = writerSettings.lineHeight === preset.pt;
                       return (
@@ -816,7 +939,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                           onClick={() =>
                             setWriterSettings((prev) => ({ ...prev, lineHeight: preset.pt }))
                           }
-                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold leading-none transition ${
+                          className={`whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-semibold leading-none transition ${
                             active
                               ? 'border-[#1A3C8B] bg-[#1A3C8B] text-white'
                               : 'border-[#D8D0C0] bg-[#FAF8F3] text-[#374151] hover:bg-[#F1EDE4]'
@@ -929,6 +1052,24 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     }`}
                   >
                     <span>ตรงบรรทัดเป๊ะ</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toggle-natural-wrap-btn"
+                    aria-pressed={writerSettings.naturalWrap !== false}
+                    onClick={() =>
+                      setWriterSettings((prev) => ({
+                        ...prev,
+                        naturalWrap: prev.naturalWrap === false ? true : false,
+                      }))
+                    }
+                    className={`touch-control inline-flex items-center gap-1 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      writerSettings.naturalWrap !== false
+                        ? 'border-[#1A3C8B] bg-[#1A3C8B] text-white shadow-sm'
+                        : 'border-[#1A3C8B]/30 bg-[#F4F7FC] text-[#1A3C8B] hover:bg-[#E8EEF9]'
+                    }`}
+                  >
+                    <span>ตัดขอบขวาธรรมชาติ</span>
                   </button>
                   <button
                     type="button"
@@ -1205,8 +1346,67 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
               </div>
             )}
 
+            {quickEditLine && (
+              <div
+                data-testid="quick-line-editor"
+                className="space-y-2 rounded-2xl border border-[#1A3C8B]/30 bg-[#F4F7FC] p-3 shadow-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="quick-line-editor-input"
+                    className="text-xs font-bold text-[#1A3C8B]"
+                  >
+                    แก้ไขบรรทัดที่ {quickEditLine.lineIndex + 1} (แตะเพื่อแก้ด่วน)
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="quick-line-break-btn"
+                      onClick={handleQuickEditBreakLine}
+                      className="touch-control inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#1A3C8B]/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1A3C8B] transition hover:bg-[#E8EEF9]"
+                    >
+                      <CornerDownLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>ตัดบรรทัดตรงนี้ (↵)</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="quick-line-close-btn"
+                      onClick={() => setQuickEditLine(null)}
+                      aria-label="ปิดตัวแก้ไขบรรทัดด่วน"
+                      className="touch-control inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-[#D8D0C0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#374151] transition hover:bg-[#F1EDE4]"
+                    >
+                      <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>ปิด</span>
+                    </button>
+                  </div>
+                </div>
+                <input
+                  ref={quickEditorRef}
+                  id="quick-line-editor-input"
+                  data-testid="quick-line-editor-input"
+                  type="text"
+                  value={quickEditLine.text}
+                  onChange={(e) => handleQuickEditChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleQuickEditBreakLine();
+                    } else if (e.key === 'Escape') {
+                      setQuickEditLine(null);
+                    }
+                  }}
+                  placeholder="แก้ไขข้อความบรรทัดนี้..."
+                  className="w-full rounded-xl border border-[#1A3C8B]/35 bg-white px-3 py-2 text-sm text-[#1F2430] outline-none transition focus:border-[#1A3C8B] focus:ring-2 focus:ring-[#1A3C8B]/15"
+                />
+              </div>
+            )}
+
             <div className="rounded-2xl border border-[#E2DCD0] bg-[#EAE5DA] p-3 shadow-inner sm:p-4">
-              <PagePreviewCanvas page={activePage} writerSettings={writerSettings} />
+              <PagePreviewCanvas
+                page={activePage}
+                writerSettings={writerSettings}
+                onTapPosition={handleTapPreviewPosition}
+              />
             </div>
 
             {/* GoodNotes Transparent PNG Sticker / Block Bar */}
@@ -1755,6 +1955,19 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
           </section>
         </div>
       )}
+
+      <ConfirmDialog
+        open={showClearConfirm}
+        title="ล้างข้อความทั้งหมดหรือไม่?"
+        description={`จะล้างข้อความปัจจุบัน ${text.length} ตัวอักษร — ข้อมูลลายมือที่ฝึกไว้จะไม่ถูกลบ`}
+        confirmLabel="ล้างข้อความ"
+        cancelLabel="ยกเลิก"
+        tone="danger"
+        confirmTestId="clear-text-confirm-btn"
+        cancelTestId="clear-text-cancel-btn"
+        onConfirm={handleConfirmClearText}
+        onCancel={() => setShowClearConfirm(false)}
+      />
     </div>
   );
 };

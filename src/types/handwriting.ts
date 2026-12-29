@@ -140,6 +140,7 @@ export interface WriterSettings {
   pageOrientation?: PageOrientation; // default 'portrait'
   letterSpacing?: number; // -10..40 (% of x-height extra horizontal breathing room per cluster, default 10)
   toneHeightOffset?: number; // -30..30 (% of x-height vertical nudge for tone/top marks, default 0)
+  naturalWrap?: boolean; // default true (organic Thai right-edge wrapping with micro-squeeze & cluster-safe break)
 }
 
 export const INK_PRESETS: InkPreset[] = [
@@ -171,6 +172,7 @@ export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
   pageOrientation: 'portrait',
   letterSpacing: 10,
   toneHeightOffset: 0,
+  naturalWrap: true,
 };
 
 export type ProfileSource = 'mine' | 'demo';
