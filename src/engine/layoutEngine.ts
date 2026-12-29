@@ -56,7 +56,7 @@ export const CORNELL_SUMMARY_HEIGHT_PT = 104;
 export const CONTENT_WIDTH_PT = A4_WIDTH_PT - PAGE_MARGIN_LEFT_PT - PAGE_MARGIN_RIGHT_PT;
 export const HEADING_SCALE = 1.16;
 export const HEADING_PEN_WIDTH_SCALE = 1.28;
-export const HEADING_UNDERLINE_COLOR = '#C62828';
+export const HEADING_UNDERLINE_COLOR = '#C60708';
 
 /**
  * Deterministic per-line right-edge jitter in PDF points, seeded from
@@ -232,7 +232,7 @@ export function getPaperPalette(template: PaperTemplate): PaperPalette {
         marginLineColor: '#E5B4B4',
         showHorizontalLines: true,
         showVerticalLines: false,
-        showMarginLine: true,
+        showMarginLine: false,
       };
     case 'lined-white':
       return {
@@ -241,7 +241,7 @@ export function getPaperPalette(template: PaperTemplate): PaperPalette {
         marginLineColor: '#E8B8B8',
         showHorizontalLines: true,
         showVerticalLines: false,
-        showMarginLine: true,
+        showMarginLine: false,
       };
     case 'dotted':
       return {
@@ -280,8 +280,8 @@ export function getPaperPalette(template: PaperTemplate): PaperPalette {
         marginLineColor: '#D96B6B',
         showHorizontalLines: true,
         showVerticalLines: false,
-        showMarginLine: true,
-        doubleMarginLine: true,
+        showMarginLine: false,
+        doubleMarginLine: false,
       };
     case 'blank':
       return {
@@ -715,11 +715,21 @@ export function layoutDocument(
   const sanitizedText = sanitizeInputText(text);
   const paragraphs = sanitizedText.split('\n');
   let paragraphStartOffset = 0;
+  let pendingPageBreak = false;
 
   for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
     const rawParagraph = paragraphs[pIdx];
     const currentParagraphStart = paragraphStartOffset;
     paragraphStartOffset += rawParagraph.length + 1; // +1 for '\n'
+
+    // TASK-013: Explicit manual page break (`---` on its own line)
+    if (/^-{3,}$/.test(rawParagraph.trim())) {
+      slantTracker.decayLineBreak();
+      if (currentPage.lines.length > 0) {
+        pendingPageBreak = true;
+      }
+      continue;
+    }
 
     const headingMatch = rawParagraph.match(/^(\s*#+\s*)(.*)$/);
     const isHeading = Boolean(headingMatch);
@@ -728,8 +738,26 @@ export function layoutDocument(
 
     if (paragraph.trim().length === 0) {
       slantTracker.decayLineBreak();
+      // Do not consume a blank ruled line right after a manual page break
+      if (pendingPageBreak) {
+        continue;
+      }
       advanceLine();
       continue;
+    }
+
+    if (pendingPageBreak) {
+      currentPage = {
+        pageIndex: pages.length,
+        pageNumber: pages.length + 1,
+        widthPt: pageWidthPt,
+        heightPt: pageHeightPt,
+        lines: [],
+        ruledLineYsPt,
+      };
+      pages.push(currentPage);
+      currentBaselinePt = startBaselinePt;
+      pendingPageBreak = false;
     }
 
     const lineXHeightPt = isHeading ? xHeightPt * HEADING_SCALE : xHeightPt;

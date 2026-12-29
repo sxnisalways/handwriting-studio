@@ -46,7 +46,7 @@ describe('pngExporter & heading markup — TASK-008 AC-1 / AC-2 / AC-3', () => {
     ]);
   });
 
-  it('AC-1: # heading strips #, scales larger than body text, and attaches #C62828 red underline metadata', () => {
+  it('AC-1: # heading strips #, scales larger than body text, and attaches #C60708 red underline metadata', () => {
     const profile = createSampleProfile();
     const layout = layoutDocument(
       '# หัวข้อ\nหัวข้อ',

@@ -391,7 +391,7 @@ describe('TASK-011 — AC-4: Organic Hand-Drawn Red Heading Underlines', () => {
     const pdfBytes = await exportLayoutToVectorPdf(layout, DEFAULT_WRITER_SETTINGS);
     const doc = await PDFDocument.load(pdfBytes);
     const streams = await decodePageStreams(doc, 0);
-    const underlineStream = streams.find((s) => s.includes('0.776 0.157 0.157 RG'));
+    const underlineStream = streams.find((s) => s.includes('0.776 0.027 0.031 RG'));
     expect(underlineStream).toBeDefined();
     const lCount = (underlineStream!.match(/\bl\b/g) ?? []).length;
     expect(lCount).toBe(ul.points!.length - 1);

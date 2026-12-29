@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   AlertTriangle,
@@ -79,6 +79,163 @@ const PAPER_OPTIONS: { id: PaperTemplate; labelTh: string; labelEn: string }[] =
   { id: 'blank', labelTh: 'กระดาษเปล่า', labelEn: 'Blank A4' },
 ];
 
+export const UI_SETTINGS_STORAGE_KEY = 'handwriting-studio-ui-settings-v1';
+
+const VALID_PAPER_TEMPLATES = new Set<PaperTemplate>(PAPER_OPTIONS.map((p) => p.id));
+const VALID_PEN_PRESETS = new Set(PEN_PRESETS.map((p) => p.id));
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function clampNumber(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+export function loadPersistedUiSettings(): {
+  writerSettings: WriterSettings;
+  humanizerSettings: HumanizerSettings;
+} {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return {
+        writerSettings: { ...DEFAULT_WRITER_SETTINGS },
+        humanizerSettings: { ...DEFAULT_HUMANIZER_SETTINGS },
+      };
+    }
+    const raw = window.localStorage.getItem(UI_SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return {
+        writerSettings: { ...DEFAULT_WRITER_SETTINGS },
+        humanizerSettings: { ...DEFAULT_HUMANIZER_SETTINGS },
+      };
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        writerSettings: { ...DEFAULT_WRITER_SETTINGS },
+        humanizerSettings: { ...DEFAULT_HUMANIZER_SETTINGS },
+      };
+    }
+    const obj = parsed as { writerSettings?: unknown; humanizerSettings?: unknown };
+    const wsRaw =
+      obj.writerSettings && typeof obj.writerSettings === 'object'
+        ? (obj.writerSettings as Record<string, unknown>)
+        : {};
+    const hsRaw =
+      obj.humanizerSettings && typeof obj.humanizerSettings === 'object'
+        ? (obj.humanizerSettings as Record<string, unknown>)
+        : {};
+
+    const paperTemplate =
+      typeof wsRaw.paperTemplate === 'string' &&
+      VALID_PAPER_TEMPLATES.has(wsRaw.paperTemplate as PaperTemplate)
+        ? (wsRaw.paperTemplate as PaperTemplate)
+        : DEFAULT_WRITER_SETTINGS.paperTemplate;
+
+    const inkColor =
+      typeof wsRaw.inkColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(wsRaw.inkColor.trim())
+        ? wsRaw.inkColor.trim()
+        : DEFAULT_WRITER_SETTINGS.inkColor;
+
+    const penPreset =
+      typeof wsRaw.penPreset === 'string' &&
+      VALID_PEN_PRESETS.has(wsRaw.penPreset as NonNullable<WriterSettings['penPreset']>)
+        ? (wsRaw.penPreset as NonNullable<WriterSettings['penPreset']>)
+        : DEFAULT_WRITER_SETTINGS.penPreset;
+
+    const pageOrientation =
+      wsRaw.pageOrientation === 'portrait' || wsRaw.pageOrientation === 'landscape'
+        ? wsRaw.pageOrientation
+        : DEFAULT_WRITER_SETTINGS.pageOrientation;
+
+    const writerSettings: WriterSettings = {
+      ...DEFAULT_WRITER_SETTINGS,
+      paperTemplate,
+      inkColor,
+      penWidth: isFiniteNumber(wsRaw.penWidth)
+        ? clampNumber(wsRaw.penWidth, 0.4, 4.0)
+        : DEFAULT_WRITER_SETTINGS.penWidth,
+      fontSize: isFiniteNumber(wsRaw.fontSize)
+        ? clampNumber(wsRaw.fontSize, 8, 48)
+        : DEFAULT_WRITER_SETTINGS.fontSize,
+      lineHeight: isFiniteNumber(wsRaw.lineHeight)
+        ? clampNumber(wsRaw.lineHeight, 14, 60)
+        : DEFAULT_WRITER_SETTINGS.lineHeight,
+      snapToLines:
+        typeof wsRaw.snapToLines === 'boolean'
+          ? wsRaw.snapToLines
+          : DEFAULT_WRITER_SETTINGS.snapToLines,
+      penPreset,
+      pageOrientation,
+      letterSpacing: isFiniteNumber(wsRaw.letterSpacing)
+        ? clampNumber(wsRaw.letterSpacing, -10, 40)
+        : DEFAULT_WRITER_SETTINGS.letterSpacing,
+      toneHeightOffset: isFiniteNumber(wsRaw.toneHeightOffset)
+        ? clampNumber(wsRaw.toneHeightOffset, -30, 30)
+        : DEFAULT_WRITER_SETTINGS.toneHeightOffset,
+      naturalWrap:
+        typeof wsRaw.naturalWrap === 'boolean'
+          ? wsRaw.naturalWrap
+          : DEFAULT_WRITER_SETTINGS.naturalWrap,
+    };
+
+    const humanizerSettings: HumanizerSettings = {
+      ...DEFAULT_HUMANIZER_SETTINGS,
+      seed: isFiniteNumber(hsRaw.seed)
+        ? Math.floor(Math.abs(hsRaw.seed)) || DEFAULT_HUMANIZER_SETTINGS.seed
+        : DEFAULT_HUMANIZER_SETTINGS.seed,
+      sizeJitter: isFiniteNumber(hsRaw.sizeJitter)
+        ? clampNumber(hsRaw.sizeJitter, 0, 10)
+        : DEFAULT_HUMANIZER_SETTINGS.sizeJitter,
+      tiltJitter: isFiniteNumber(hsRaw.tiltJitter)
+        ? clampNumber(hsRaw.tiltJitter, 0, 5)
+        : DEFAULT_HUMANIZER_SETTINGS.tiltJitter,
+      spacingJitter: isFiniteNumber(hsRaw.spacingJitter)
+        ? clampNumber(hsRaw.spacingJitter, 0, 12)
+        : DEFAULT_HUMANIZER_SETTINGS.spacingJitter,
+      baselineDrift: isFiniteNumber(hsRaw.baselineDrift)
+        ? clampNumber(hsRaw.baselineDrift, 0, 100)
+        : DEFAULT_HUMANIZER_SETTINGS.baselineDrift,
+      microMorph: isFiniteNumber(hsRaw.microMorph)
+        ? clampNumber(hsRaw.microMorph, 0, 100)
+        : DEFAULT_HUMANIZER_SETTINGS.microMorph,
+      slantMomentum: isFiniteNumber(hsRaw.slantMomentum)
+        ? clampNumber(hsRaw.slantMomentum, 0, 100)
+        : DEFAULT_HUMANIZER_SETTINGS.slantMomentum,
+      marginDrift: isFiniteNumber(hsRaw.marginDrift)
+        ? clampNumber(hsRaw.marginDrift, 0, 100)
+        : DEFAULT_HUMANIZER_SETTINGS.marginDrift,
+      opticalKerning:
+        typeof hsRaw.opticalKerning === 'boolean'
+          ? hsRaw.opticalKerning
+          : DEFAULT_HUMANIZER_SETTINGS.opticalKerning,
+    };
+
+    return { writerSettings, humanizerSettings };
+  } catch {
+    return {
+      writerSettings: { ...DEFAULT_WRITER_SETTINGS },
+      humanizerSettings: { ...DEFAULT_HUMANIZER_SETTINGS },
+    };
+  }
+}
+
+export function savePersistedUiSettings(
+  writerSettings: WriterSettings,
+  humanizerSettings: HumanizerSettings
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      UI_SETTINGS_STORAGE_KEY,
+      JSON.stringify({ writerSettings, humanizerSettings })
+    );
+  } catch {
+    // Ignore storage quota or private-browsing errors
+  }
+}
+
 export const StudioWriter: React.FC<StudioWriterProps> = ({
   profile,
   activeSource = 'mine',
@@ -91,10 +248,17 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
   const [text, setText] = useState<string>(
     'สวัสดีครับ ยินดีต้อนรับสู่ Handwriting Studio!\nกดปุ่ม "ใส่ข้อความตัวอย่างภาษาไทย" เพื่อทดสอบการตัดคำ จัดหน้าหลายหน้า และส่งออก Vector PDF สำหรับ GoodNotes ได้ทันที'
   );
-  const [writerSettings, setWriterSettings] = useState<WriterSettings>(DEFAULT_WRITER_SETTINGS);
-  const [humanizerSettings, setHumanizerSettings] = useState<HumanizerSettings>(
-    DEFAULT_HUMANIZER_SETTINGS
+  const [writerSettings, setWriterSettings] = useState<WriterSettings>(
+    () => loadPersistedUiSettings().writerSettings
   );
+  const [humanizerSettings, setHumanizerSettings] = useState<HumanizerSettings>(
+    () => loadPersistedUiSettings().humanizerSettings
+  );
+
+  useEffect(() => {
+    savePersistedUiSettings(writerSettings, humanizerSettings);
+  }, [writerSettings, humanizerSettings]);
+
   const [currentPageIdx, setCurrentPageIdx] = useState<number>(0);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportStatus, setExportStatus] = useState<string>('');
@@ -682,7 +846,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                 </span>
               </div>
               <p className="mt-1.5 text-[11px] leading-snug text-[#5C6472]">
-                เคล็ดลับ: ขึ้นต้นบรรทัดด้วย <code className="rounded bg-[#F1EDE4] px-1 font-semibold text-[#C62828]"># หัวข้อ</code> เพื่อสร้างหัวข้อตัวใหญ่ขีดเส้นแดงแบบ GoodNotes (เว้นบรรทัดว่างเพื่อแยกบล็อกสติกเกอร์)
+                เคล็ดลับ: ขึ้นต้นบรรทัดด้วย <code className="rounded bg-[#F1EDE4] px-1 font-semibold text-[#C60708]"># หัวข้อ</code> เพื่อสร้างหัวข้อตัวใหญ่ขีดเส้นแดง · ใส่ <code className="rounded bg-[#F1EDE4] px-1 font-semibold text-[#05458D]">---</code> บรรทัดเดี่ยวเพื่อขึ้นหน้าใหม่ (เว้นบรรทัดว่างเพื่อแยกบล็อกสติกเกอร์)
               </p>
 
               {layout.missingChars.length > 0 && (

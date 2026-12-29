@@ -36,7 +36,7 @@ function hexToRgb(pdfLib: PdfLibModule, hex: string) {
           .join('')
       : cleaned;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) {
-    return pdfLib.rgb(0.102, 0.235, 0.545); // fallback #1A3C8B
+    return pdfLib.rgb(5 / 255, 69 / 255, 141 / 255); // fallback #05458D
   }
   const r = parseInt(full.slice(0, 2), 16) / 255;
   const g = parseInt(full.slice(2, 4), 16) / 255;
@@ -256,7 +256,7 @@ function hexToRgbTuple(hex: string): { r: number; g: number; b: number } {
           .join('')
       : cleaned;
   if (!/^[0-9a-fA-F]{6}$/.test(full)) {
-    return { r: 0.102, g: 0.235, b: 0.545 }; // fallback #1A3C8B
+    return { r: 5 / 255, g: 69 / 255, b: 141 / 255 }; // fallback #05458D
   }
   return {
     r: parseInt(full.slice(0, 2), 16) / 255,
@@ -459,7 +459,7 @@ export async function exportLayoutToVectorPdf(
       );
     }
 
-    // 7. Heading red underlines (#C62828) — organic seeded polyline matching Canvas & PNG
+    // 7. Heading red underlines (#C60708) — organic seeded polyline matching Canvas & PNG
     for (const line of layoutPage.lines) {
       if (!line.underline) continue;
       const ul = line.underline;

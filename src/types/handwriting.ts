@@ -144,9 +144,9 @@ export interface WriterSettings {
 }
 
 export const INK_PRESETS: InkPreset[] = [
-  { id: 'blue', labelTh: 'น้ำเงิน', labelEn: 'Blue', color: '#1A3C8B' },
-  { id: 'black', labelTh: 'ดำ', labelEn: 'Black', color: '#1E1E1E' },
-  { id: 'red', labelTh: 'แดง', labelEn: 'Red', color: '#C62828' },
+  { id: 'blue', labelTh: 'น้ำเงิน', labelEn: 'Blue', color: '#05458D' },
+  { id: 'black', labelTh: 'ดำ', labelEn: 'Black', color: '#000000' },
+  { id: 'red', labelTh: 'แดง', labelEn: 'Red', color: '#C60708' },
 ];
 
 export const DEFAULT_HUMANIZER_SETTINGS: HumanizerSettings = {
@@ -163,7 +163,7 @@ export const DEFAULT_HUMANIZER_SETTINGS: HumanizerSettings = {
 
 export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
   paperTemplate: 'lined-cream',
-  inkColor: '#1A3C8B',
+  inkColor: '#05458D',
   penWidth: 1.15,
   fontSize: 18,
   lineHeight: 28,
