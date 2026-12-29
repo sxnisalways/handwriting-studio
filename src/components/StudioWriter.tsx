@@ -672,6 +672,31 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     className="w-full"
                   />
                 </label>
+
+                <label className="block space-y-1 text-xs sm:col-span-2">
+                  <div className="flex justify-between gap-2 font-medium">
+                    <span>ความสูงวรรณยุกต์ (Tone Height)</span>
+                    <span className="shrink-0 text-[#1A3C8B]">
+                      {(writerSettings.toneHeightOffset ?? 0) > 0 ? '+' : ''}
+                      {writerSettings.toneHeightOffset ?? 0}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    data-testid="slider-tone-height-offset"
+                    min={-30}
+                    max={30}
+                    step={1}
+                    value={writerSettings.toneHeightOffset ?? 0}
+                    onChange={(e) =>
+                      setWriterSettings((prev) => ({
+                        ...prev,
+                        toneHeightOffset: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full"
+                  />
+                </label>
               </div>
 
               <label className="touch-control flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#E2DCD0] bg-[#FAF8F3] px-3 py-2 text-xs font-semibold text-[#1F2430]">

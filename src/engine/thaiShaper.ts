@@ -11,11 +11,11 @@ import {
 } from '../data/characterPacks';
 import type { StrokeBounds } from '../types/handwriting';
 
-export const TALL_ASCENDER_LEFT_SHIFT_RATIO = 0.12;
+export const TALL_ASCENDER_LEFT_SHIFT_RATIO = 0.15;
 export const DEEP_DESCENDER_LOWER_VOWEL_DROP_RATIO = 0.14;
-export const UPPER_VOWEL_BASE_GAP = 0.08;
-export const TONE_BASE_GAP = 0.14;
-export const TONE_STACK_GAP = 0.18;
+export const UPPER_VOWEL_BASE_GAP = 0.06;
+export const TONE_BASE_GAP = 0.09;
+export const TONE_STACK_GAP = 0.06;
 export const LOWER_VOWEL_BASE_GAP = 0.08;
 
 export const THAI_LEADING_VOWELS = new Set(['เ', 'แ', 'โ', 'ใ', 'ไ']);
@@ -194,7 +194,8 @@ export function clusterThaiText(text: string): ThaiCluster[] {
 
 export function shapeCluster(
   cluster: ThaiCluster,
-  getMetrics: (char: string) => GlyphMetrics
+  getMetrics: (char: string) => GlyphMetrics,
+  toneHeightOffsetRatio = 0
 ): ShapedCluster {
   const baseMetrics = getMetrics(cluster.base);
   const baseWidth = Math.max(0.32, baseMetrics.bounds.width);
@@ -246,7 +247,8 @@ export function shapeCluster(
   if (cluster.upperVowel) {
     const um = getMetrics(cluster.upperVowel);
     const dx = centerX - (um.bounds.minX + um.bounds.width * 0.5);
-    const targetBottom = baseUpperBodyTop - UPPER_VOWEL_BASE_GAP;
+    const upperToneOffset = cluster.upperVowel === '็' ? toneHeightOffsetRatio : 0;
+    const targetBottom = baseUpperBodyTop - UPPER_VOWEL_BASE_GAP - upperToneOffset;
     const dy = targetBottom - um.bounds.maxY;
     upperPlacedTopY = um.bounds.minY + dy;
 
@@ -271,10 +273,10 @@ export function shapeCluster(
     const dx = centerX - (tm.bounds.minX + tm.bounds.width * 0.5);
     let targetBottom: number;
     if (upperPlacedTopY !== null) {
-      targetBottom = upperPlacedTopY - TONE_STACK_GAP;
+      targetBottom = upperPlacedTopY - TONE_STACK_GAP - toneHeightOffsetRatio;
       toneStackedAboveUpper = true;
     } else {
-      targetBottom = baseUpperBodyTop - TONE_BASE_GAP;
+      targetBottom = baseUpperBodyTop - TONE_BASE_GAP - toneHeightOffsetRatio;
     }
     const dy = targetBottom - tm.bounds.maxY;
     upperPlacedTopY = tm.bounds.minY + dy;
@@ -298,7 +300,13 @@ export function shapeCluster(
   for (const extra of cluster.extraMarks) {
     const em = getMetrics(extra);
     const dx = centerX - (em.bounds.minX + em.bounds.width * 0.5);
-    const targetBottom = (upperPlacedTopY ?? baseUpperBodyTop) - TONE_STACK_GAP;
+    const applyExtraToneOffset =
+      !cluster.toneMark &&
+      cluster.upperVowel !== '็' &&
+      (TONE_AND_TOP_MARKS.has(extra) || extra === '็')
+        ? toneHeightOffsetRatio
+        : 0;
+    const targetBottom = (upperPlacedTopY ?? baseUpperBodyTop) - TONE_STACK_GAP - applyExtraToneOffset;
     const dy = targetBottom - em.bounds.maxY;
     upperPlacedTopY = em.bounds.minY + dy;
     marks.push({

@@ -244,9 +244,9 @@ describe('humanizer — anti-repeat variation picker and deterministic seeding',
     expect(onBases[1].xPt - onBases[0].xPt).toBeLessThan(offBases[1].xPt - offBases[0].xPt);
   });
 
-  it('applies softened optical kerning, TONE_STACK_GAP = 0.18, and natural letterSpacing (AC-4)', async () => {
+  it('applies softened optical kerning, TONE_STACK_GAP = 0.06, and natural letterSpacing', async () => {
     const { TONE_STACK_GAP } = await import('../src/engine/thaiShaper');
-    expect(TONE_STACK_GAP).toBe(0.18);
+    expect(TONE_STACK_GAP).toBe(0.06);
     expect(getOpticalKerning('เ', 'ก', true)).toBeCloseTo(-0.045, 4);
     expect(getOpticalKerning('เ', 'ก', true)).toBeGreaterThan(-0.085);
     expect(getOpticalKerning('(', 'A', true)).toBeCloseTo(-0.035, 4);
@@ -303,5 +303,64 @@ describe('humanizer — anti-repeat variation picker and deterministic seeding',
     const o0 = layoutOverlayBox(box, demo, fixedHumanizer, 0).glyphs.filter((g) => g.role === 'base');
     const o10 = layoutOverlayBox(box, demo, fixedHumanizer, 10).glyphs.filter((g) => g.role === 'base');
     expect(o10[o10.length - 1].xPt).toBeGreaterThan(o0[o0.length - 1].xPt);
+  });
+
+  it('nudges tone marks vertically with toneHeightOffset in both layoutDocument and layoutOverlayBox (AC-2)', () => {
+    const demo = createSampleProfile();
+    const sample = 'ที่ ขึ้น ฟื้น น้ำ';
+    const fixedHumanizer = {
+      ...DEFAULT_HUMANIZER_SETTINGS,
+      sizeJitter: 0,
+      tiltJitter: 0,
+      spacingJitter: 0,
+      baselineDrift: 0,
+      marginDrift: 0,
+      microMorph: 0,
+      slantMomentum: 0,
+    };
+
+    // Paper Mode (layoutDocument): in y-down coords, -15 is lower (larger Y) than 0, +15 is higher (smaller Y) than 0
+    const docNeg = layoutDocument(sample, demo, { ...DEFAULT_WRITER_SETTINGS, toneHeightOffset: -15 }, fixedHumanizer);
+    const docZero = layoutDocument(sample, demo, { ...DEFAULT_WRITER_SETTINGS, toneHeightOffset: 0 }, fixedHumanizer);
+    const docPos = layoutDocument(sample, demo, { ...DEFAULT_WRITER_SETTINGS, toneHeightOffset: 15 }, fixedHumanizer);
+
+    const negTones = docNeg.pages[0].lines[0].glyphs.filter((g) => g.role === 'tone');
+    const zeroTones = docZero.pages[0].lines[0].glyphs.filter((g) => g.role === 'tone');
+    const posTones = docPos.pages[0].lines[0].glyphs.filter((g) => g.role === 'tone');
+    expect(zeroTones.length).toBe(4);
+    for (let i = 0; i < zeroTones.length; i++) {
+      expect(negTones[i].baselineYPt).toBeGreaterThan(zeroTones[i].baselineYPt);
+      expect(posTones[i].baselineYPt).toBeLessThan(zeroTones[i].baselineYPt);
+    }
+
+    // Base consonants and upper vowels remain unchanged
+    const negBases = docNeg.pages[0].lines[0].glyphs.filter((g) => g.role === 'base');
+    const zeroBases = docZero.pages[0].lines[0].glyphs.filter((g) => g.role === 'base');
+    const posBases = docPos.pages[0].lines[0].glyphs.filter((g) => g.role === 'base');
+    expect(negBases.map((g) => g.baselineYPt)).toEqual(zeroBases.map((g) => g.baselineYPt));
+    expect(posBases.map((g) => g.baselineYPt)).toEqual(zeroBases.map((g) => g.baselineYPt));
+
+    // Overlay Mode (layoutOverlayBox)
+    const box: OverlayBox = {
+      id: 'tone-offset-check',
+      pageIndex: 0,
+      xPt: 40,
+      yPt: 80,
+      widthPt: 450,
+      heightPt: 120,
+      text: sample,
+      fontSize: 16,
+      lineHeight: 28,
+      inkColor: '#1A3C8B',
+      penWidth: 1.15,
+    };
+    const ovNeg = layoutOverlayBox(box, demo, fixedHumanizer, 10, -15).glyphs.filter((g) => g.role === 'tone');
+    const ovZero = layoutOverlayBox(box, demo, fixedHumanizer, 10, 0).glyphs.filter((g) => g.role === 'tone');
+    const ovPos = layoutOverlayBox(box, demo, fixedHumanizer, 10, 15).glyphs.filter((g) => g.role === 'tone');
+    expect(ovZero.length).toBe(4);
+    for (let i = 0; i < ovZero.length; i++) {
+      expect(ovNeg[i].baselineYPt).toBeGreaterThan(ovZero[i].baselineYPt);
+      expect(ovPos[i].baselineYPt).toBeLessThan(ovZero[i].baselineYPt);
+    }
   });
 });

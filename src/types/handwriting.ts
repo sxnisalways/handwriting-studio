@@ -139,6 +139,7 @@ export interface WriterSettings {
   penPreset?: PenPreset; // default 'ballpen'
   pageOrientation?: PageOrientation; // default 'portrait'
   letterSpacing?: number; // -10..40 (% of x-height extra horizontal breathing room per cluster, default 10)
+  toneHeightOffset?: number; // -30..30 (% of x-height vertical nudge for tone/top marks, default 0)
 }
 
 export const INK_PRESETS: InkPreset[] = [
@@ -169,6 +170,7 @@ export const DEFAULT_WRITER_SETTINGS: WriterSettings = {
   penPreset: 'ballpen',
   pageOrientation: 'portrait',
   letterSpacing: 10,
+  toneHeightOffset: 0,
 };
 
 export type ProfileSource = 'mine' | 'demo';

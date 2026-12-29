@@ -385,6 +385,9 @@ export function layoutDocument(
   const { widthPt: pageWidthPt, heightPt: pageHeightPt } = getPageDimensionsPt(orientation);
   const letterSpacingPct = writerSettings.letterSpacing ?? DEFAULT_WRITER_SETTINGS.letterSpacing ?? 10;
   const letterSpacingRatio = letterSpacingPct / 100;
+  const toneHeightOffsetPct =
+    writerSettings.toneHeightOffset ?? DEFAULT_WRITER_SETTINGS.toneHeightOffset ?? 0;
+  const toneHeightOffsetRatio = toneHeightOffsetPct / 100;
 
   const isCornell = writerSettings.paperTemplate === 'cornell';
   const bodyMarginLeftPt = isCornell ? CORNELL_BODY_MARGIN_LEFT_PT : PAGE_MARGIN_LEFT_PT;
@@ -519,22 +522,26 @@ export function layoutDocument(
           }
         }
 
-        const shaped = shapeCluster(cluster, (ch) => {
-          if (ch === cluster.base) {
-            return {
-              bounds: baseResolved.variation.bounds,
-              advanceWidth: baseResolved.variation.advanceWidth,
-            };
-          }
-          const found = chosenMarks.get(ch);
-          if (found) {
-            return {
-              bounds: found.variation.bounds,
-              advanceWidth: found.variation.advanceWidth,
-            };
-          }
-          return metricsGetter(ch);
-        });
+        const shaped = shapeCluster(
+          cluster,
+          (ch) => {
+            if (ch === cluster.base) {
+              return {
+                bounds: baseResolved.variation.bounds,
+                advanceWidth: baseResolved.variation.advanceWidth,
+              };
+            }
+            const found = chosenMarks.get(ch);
+            if (found) {
+              return {
+                bounds: found.variation.bounds,
+                advanceWidth: found.variation.advanceWidth,
+              };
+            }
+            return metricsGetter(ch);
+          },
+          toneHeightOffsetRatio
+        );
 
         const basePaths = buildSvgPathsForVariation(
           baseResolved.variation,
@@ -659,7 +666,8 @@ export function layoutOverlayBox(
   box: OverlayBox,
   profile: HandwritingProfile,
   humanizerSettings: HumanizerSettings,
-  letterSpacing: number = DEFAULT_WRITER_SETTINGS.letterSpacing ?? 10
+  letterSpacing: number = DEFAULT_WRITER_SETTINGS.letterSpacing ?? 10,
+  toneHeightOffset: number = DEFAULT_WRITER_SETTINGS.toneHeightOffset ?? 0
 ): OverlayBoxLayoutResult {
   if (!box.text || box.text.trim().length === 0) {
     return { glyphs: [], lineCount: 0, overflowed: false, missingChars: [] };
@@ -679,6 +687,7 @@ export function layoutOverlayBox(
   const microMorphPercent =
     humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
   const letterSpacingRatio = letterSpacing / 100;
+  const toneHeightOffsetRatio = toneHeightOffset / 100;
 
   const xHeightPt = Math.max(5.5, box.fontSize * 0.6);
   const letterSpacingPt = letterSpacingRatio * xHeightPt;
@@ -781,22 +790,26 @@ export function layoutOverlayBox(
           }
         }
 
-        const shaped = shapeCluster(cluster, (ch) => {
-          if (ch === cluster.base) {
-            return {
-              bounds: baseResolved.variation.bounds,
-              advanceWidth: baseResolved.variation.advanceWidth,
-            };
-          }
-          const found = chosenMarks.get(ch);
-          if (found) {
-            return {
-              bounds: found.variation.bounds,
-              advanceWidth: found.variation.advanceWidth,
-            };
-          }
-          return metricsGetter(ch);
-        });
+        const shaped = shapeCluster(
+          cluster,
+          (ch) => {
+            if (ch === cluster.base) {
+              return {
+                bounds: baseResolved.variation.bounds,
+                advanceWidth: baseResolved.variation.advanceWidth,
+              };
+            }
+            const found = chosenMarks.get(ch);
+            if (found) {
+              return {
+                bounds: found.variation.bounds,
+                advanceWidth: found.variation.advanceWidth,
+              };
+            }
+            return metricsGetter(ch);
+          },
+          toneHeightOffsetRatio
+        );
 
         const basePaths = buildSvgPathsForVariation(
           baseResolved.variation,

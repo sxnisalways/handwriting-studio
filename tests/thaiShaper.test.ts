@@ -4,6 +4,9 @@ import { createSampleProfile } from '../src/engine/sampleStrokes';
 import {
   DEEP_DESCENDER_LOWER_VOWEL_DROP_RATIO,
   TALL_ASCENDER_LEFT_SHIFT_RATIO,
+  TONE_BASE_GAP,
+  TONE_STACK_GAP,
+  UPPER_VOWEL_BASE_GAP,
   clusterThaiText,
   segmentThaiWords,
   shapeCluster,
@@ -51,7 +54,7 @@ describe('thaiShaper — clustering and collision avoidance', () => {
     expect(nam[0].fromSaraAm).toBe(true);
   });
 
-  it('shifts upper vowels and tone marks left by ~12% on tall-ascender consonants (ป, ฝ, ฟ, ฬ)', () => {
+  it('shifts upper vowels and tone marks left by ~15% on tall-ascender consonants (ป, ฝ, ฟ, ฬ)', () => {
     for (const ch of ['ป', 'ฝ', 'ฟ', 'ฬ']) {
       const cluster = clusterThaiText(`${ch}ี้`)[0];
       const shaped = shapeCluster(cluster, getProfileMetrics);
@@ -117,6 +120,60 @@ describe('thaiShaper — clustering and collision avoidance', () => {
         expect(tonePlacedTop).toBeLessThan(unstackedToneTop);
       }
     }
+  });
+
+  it('exposes calibrated TASK-006 vertical constants (AC-1)', () => {
+    expect(TONE_STACK_GAP).toBe(0.06);
+    expect(TONE_BASE_GAP).toBe(0.09);
+    expect(UPPER_VOWEL_BASE_GAP).toBe(0.06);
+    expect(TALL_ASCENDER_LEFT_SHIFT_RATIO).toBe(0.15);
+  });
+
+  it('places 3-tier stacked marks closer than 0.18 without overlap and nudges tone/top marks cleanly (AC-2)', () => {
+    const PRIOR_TONE_STACK_GAP = 0.18;
+    for (const word of ['ที่', 'ขึ้น', 'ฟื้น', 'น้ำ']) {
+      const cluster = clusterThaiText(word)[0];
+      const shaped0 = shapeCluster(cluster, getProfileMetrics, 0);
+      const shapedNeg = shapeCluster(cluster, getProfileMetrics, -0.15);
+      const shapedPos = shapeCluster(cluster, getProfileMetrics, 0.15);
+
+      const upper = shaped0.marks.find((m) => m.role === 'upper')!;
+      const tone0 = shaped0.marks.find((m) => m.role === 'tone')!;
+      const toneNeg = shapedNeg.marks.find((m) => m.role === 'tone')!;
+      const tonePos = shapedPos.marks.find((m) => m.role === 'tone')!;
+      const upperMetrics = getProfileMetrics(upper.char);
+      const toneMetrics = getProfileMetrics(tone0.char);
+
+      const upperTop = upperMetrics.bounds.minY + upper.dy;
+      const toneBottom = toneMetrics.bounds.maxY + tone0.dy;
+      const gap = upperTop - toneBottom;
+
+      expect(gap).toBeGreaterThan(0);
+      expect(gap).toBeLessThan(PRIOR_TONE_STACK_GAP);
+      expect(gap).toBeCloseTo(TONE_STACK_GAP, 3);
+
+      // toneHeightOffsetRatio nudges tone marks strictly lower on negative and higher on positive
+      expect(toneNeg.dy).toBeGreaterThan(tone0.dy);
+      expect(tonePos.dy).toBeLessThan(tone0.dy);
+      // Upper vowel stays untouched
+      expect(shapedNeg.marks.find((m) => m.role === 'upper')!.dy).toBe(upper.dy);
+      expect(shapedPos.marks.find((m) => m.role === 'upper')!.dy).toBe(upper.dy);
+    }
+
+    // Top mark maitaikhu (็) also shifts cleanly without affecting lower vowels or base
+    const maitaikhu = clusterThaiText('ก็')[0];
+    const m0 = shapeCluster(maitaikhu, getProfileMetrics, 0).marks.find((m) => m.char === '็')!;
+    const mNeg = shapeCluster(maitaikhu, getProfileMetrics, -0.15).marks.find((m) => m.char === '็')!;
+    const mPos = shapeCluster(maitaikhu, getProfileMetrics, 0.15).marks.find((m) => m.char === '็')!;
+    expect(mNeg.dy).toBeGreaterThan(m0.dy);
+    expect(mPos.dy).toBeLessThan(m0.dy);
+
+    const lowerCluster = clusterThaiText('ดุ')[0];
+    const l0 = shapeCluster(lowerCluster, getProfileMetrics, 0).marks.find((m) => m.role === 'lower')!;
+    const lNeg = shapeCluster(lowerCluster, getProfileMetrics, -0.15).marks.find((m) => m.role === 'lower')!;
+    const lPos = shapeCluster(lowerCluster, getProfileMetrics, 0.15).marks.find((m) => m.role === 'lower')!;
+    expect(lNeg.dy).toBe(l0.dy);
+    expect(lPos.dy).toBe(l0.dy);
   });
 
   it('wraps Thai paragraphs via Intl.Segmenter without splitting Thai words mid-word', () => {

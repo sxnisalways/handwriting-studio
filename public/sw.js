@@ -1,4 +1,4 @@
-const CACHE_NAME = 'handwriting-studio-v5';
+const CACHE_NAME = 'handwriting-studio-v6';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
