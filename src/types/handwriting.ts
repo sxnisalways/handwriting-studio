@@ -125,7 +125,7 @@ export interface HumanizerSettings {
   baselineDrift: number; // 0..100 (%)
   microMorph?: number; // 0..100, default 35
   slantMomentum?: number; // 0..100, default 55
-  marginDrift?: number; // 0..100, default 30
+  marginDrift?: number; // 0..100, default 8
   opticalKerning?: boolean; // default true
 }
 
@@ -153,10 +153,10 @@ export const DEFAULT_HUMANIZER_SETTINGS: HumanizerSettings = {
   sizeJitter: 4,
   tiltJitter: 2,
   spacingJitter: 6,
-  baselineDrift: 35,
+  baselineDrift: 8,
   microMorph: 35,
   slantMomentum: 55,
-  marginDrift: 30,
+  marginDrift: 8,
   opticalKerning: true,
 };
 

@@ -123,7 +123,10 @@ describe('pngExporter & heading markup — TASK-008 AC-1 / AC-2 / AC-3', () => {
     const beginPath = vi.fn();
     const moveTo = vi.fn();
     const quadraticCurveTo = vi.fn();
-    const stroke = vi.fn();
+    const strokeStyles: string[] = [];
+    const stroke = vi.fn(() => {
+      strokeStyles.push(fakeCtx.strokeStyle);
+    });
 
     const fakeCtx = {
       fillRect,
@@ -177,9 +180,21 @@ describe('pngExporter & heading markup — TASK-008 AC-1 / AC-2 / AC-3', () => {
     expect(mockCanvas.height).toBeGreaterThan(0);
     expect(mockCanvas.width).toBeLessThanOrEqual(MAX_PNG_CANVAS_DIM);
     expect(mockCanvas.height).toBeLessThanOrEqual(MAX_PNG_CANVAS_DIM);
-    expect(fill).toHaveBeenCalled();
+    // TASK-009: default ballpen uses round-capped/round-joined stroked centerlines (never polygon fill)
+    expect(fill).not.toHaveBeenCalled();
     expect(stroke).toHaveBeenCalled();
-    expect(fakeCtx.strokeStyle).toBe(HEADING_UNDERLINE_COLOR);
+    expect(fakeCtx.lineCap).toBe('round');
+    expect(fakeCtx.lineJoin).toBe('round');
+    expect(strokeStyles).toContain(HEADING_UNDERLINE_COLOR);
+    expect(strokeStyles).toContain(DEFAULT_WRITER_SETTINGS.inkColor);
+
+    // Fountain preset must still use polygon outline fill()
+    const fountainSettings = { ...DEFAULT_WRITER_SETTINGS, penPreset: 'fountain' as const };
+    const fountainLayout = layoutDocument('# หัวข้อ', profile, fountainSettings, DEFAULT_HUMANIZER_SETTINGS);
+    fill.mockClear();
+    stroke.mockClear();
+    await renderLayoutPageToTransparentPngBlob(fountainLayout.pages[0], fountainSettings);
+    expect(fill).toHaveBeenCalled();
   });
 
   it('AC-2: copyPngBlobToClipboard returns copied when supported and fallback when unavailable or rejected', async () => {

@@ -79,6 +79,8 @@ export interface RenderedGlyphPlacement {
   variationIndex: number;
   isFallback: boolean;
   svgPaths: string[];
+  centerlinePaths?: string[];
+  strokeWidth?: number;
   role: 'base' | 'lower' | 'upper' | 'tone' | 'following' | 'extra';
 }
 
@@ -304,7 +306,102 @@ function transformPointsToPage(
   );
 }
 
-function buildSvgPathsForVariation(
+export const CENTERLINE_SIMPLIFY_TOLERANCE_PT = 0.06;
+
+function fmtCenterlineCoord(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  const r = Math.round(n * 100) / 100;
+  if (Math.abs(r) < 0.005) return '0';
+  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/\.?0+$/, '');
+}
+
+function pointToSegmentDistSqPt(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 1e-8) {
+    const dx = px - ax;
+    const dy = py - ay;
+    return dx * dx + dy * dy;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+  const cx = ax + t * abx;
+  const cy = ay + t * aby;
+  const dx = px - cx;
+  const dy = py - cy;
+  return dx * dx + dy * dy;
+}
+
+function simplifyPolylineRdp(
+  points: StrokePoint[],
+  tolerancePt: number = CENTERLINE_SIMPLIFY_TOLERANCE_PT
+): StrokePoint[] {
+  if (points.length <= 2) return points;
+  const tolSq = tolerancePt * tolerancePt;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+
+  const stack: Array<[number, number]> = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [start, end] = stack.pop()!;
+    if (end - start <= 1) continue;
+    const [ax, ay] = points[start];
+    const [bx, by] = points[end];
+    let maxDistSq = -1;
+    let splitIdx = -1;
+    for (let i = start + 1; i < end; i++) {
+      const dSq = pointToSegmentDistSqPt(points[i][0], points[i][1], ax, ay, bx, by);
+      if (dSq > maxDistSq) {
+        maxDistSq = dSq;
+        splitIdx = i;
+      }
+    }
+    if (maxDistSq > tolSq && splitIdx !== -1) {
+      keep[splitIdx] = 1;
+      stack.push([start, splitIdx], [splitIdx, end]);
+    }
+  }
+
+  const out: StrokePoint[] = [];
+  for (let i = 0; i < points.length; i++) {
+    if (keep[i]) out.push(points[i]);
+  }
+  return out;
+}
+
+function buildCenterlineSvgPath(
+  stroke: StrokePoint[],
+  tolerancePt: number = CENTERLINE_SIMPLIFY_TOLERANCE_PT
+): string {
+  if (stroke.length === 0) return '';
+  if (stroke.length === 1) {
+    const x = fmtCenterlineCoord(stroke[0][0]);
+    const y = fmtCenterlineCoord(stroke[0][1]);
+    return `M${x} ${y}L${x} ${y}`;
+  }
+  const simplified = simplifyPolylineRdp(stroke, tolerancePt);
+  let d = `M${fmtCenterlineCoord(simplified[0][0])} ${fmtCenterlineCoord(simplified[0][1])}`;
+  for (let i = 1; i < simplified.length; i++) {
+    d += `L${fmtCenterlineCoord(simplified[i][0])} ${fmtCenterlineCoord(simplified[i][1])}`;
+  }
+  return d;
+}
+
+interface BuiltGlyphPaths {
+  svgPaths: string[];
+  centerlinePaths?: string[];
+  strokeWidth?: number;
+}
+
+function buildPathsForVariation(
   variation: GlyphVariation,
   originXPt: number,
   baselineYPt: number,
@@ -316,7 +413,7 @@ function buildSvgPathsForVariation(
   penPreset?: PenPreset,
   microMorphSeed?: number,
   microMorphPercent?: number
-): string[] {
+): BuiltGlyphPaths {
   const pivotX = variation.bounds.minX + variation.bounds.width * 0.5;
   const pivotY = variation.bounds.minY + variation.bounds.height * 0.5;
   const morphedStrokes =
@@ -340,6 +437,22 @@ function buildSvgPathsForVariation(
       ? Math.max(0.85, penWidthPt * 0.88)
       : Math.max(1.0, penWidthPt);
 
+  // TASK-009: Ball pen uses true round-capped/round-joined vector centerlines (zero pinholes/gaps)
+  if ((penPreset ?? 'ballpen') === 'ballpen') {
+    const centerlinePaths: string[] = [];
+    for (const stroke of transformed) {
+      const path = buildCenterlineSvgPath(stroke, CENTERLINE_SIMPLIFY_TOLERANCE_PT);
+      if (path) {
+        centerlinePaths.push(path);
+      }
+    }
+    return {
+      svgPaths: [],
+      centerlinePaths,
+      strokeWidth: Number(strokeSize.toFixed(3)),
+    };
+  }
+
   const paths: string[] = [];
   for (const stroke of transformed) {
     const outline = renderStrokeOutline(stroke, strokeSize, penPreset);
@@ -348,7 +461,7 @@ function buildSvgPathsForVariation(
       paths.push(svgPath);
     }
   }
-  return paths;
+  return { svgPaths: paths };
 }
 
 function resolveVariationForChar(
@@ -563,7 +676,7 @@ export function layoutDocument(
           toneHeightOffsetRatio
         );
 
-        const basePaths = buildSvgPathsForVariation(
+        const baseBuilt = buildPathsForVariation(
           baseResolved.variation,
           cursorXPt,
           glyphBaselinePt,
@@ -585,7 +698,9 @@ export function layoutDocument(
           sizeScale: isHeading ? jitter.sizeScale * HEADING_SCALE : jitter.sizeScale,
           variationIndex: baseResolved.variationIndex,
           isFallback: baseResolved.isFallback,
-          svgPaths: basePaths,
+          svgPaths: baseBuilt.svgPaths,
+          ...(baseBuilt.centerlinePaths ? { centerlinePaths: baseBuilt.centerlinePaths } : {}),
+          ...(baseBuilt.strokeWidth !== undefined ? { strokeWidth: baseBuilt.strokeWidth } : {}),
           role: 'base',
         });
         totalGlyphs += 1;
@@ -600,7 +715,7 @@ export function layoutDocument(
             mark.role === 'following'
               ? jitter.rotationDeg
               : jitter.rotationDeg * 0.55;
-          const markPaths = buildSvgPathsForVariation(
+          const markBuilt = buildPathsForVariation(
             markResolved.variation,
             markXPt,
             markBaselinePt,
@@ -621,7 +736,9 @@ export function layoutDocument(
             sizeScale: isHeading ? jitter.sizeScale * HEADING_SCALE : jitter.sizeScale,
             variationIndex: markResolved.variationIndex,
             isFallback: markResolved.isFallback,
-            svgPaths: markPaths,
+            svgPaths: markBuilt.svgPaths,
+            ...(markBuilt.centerlinePaths ? { centerlinePaths: markBuilt.centerlinePaths } : {}),
+            ...(markBuilt.strokeWidth !== undefined ? { strokeWidth: markBuilt.strokeWidth } : {}),
             role: mark.role,
           });
           totalGlyphs += 1;
@@ -846,7 +963,7 @@ export function layoutOverlayBox(
           toneHeightOffsetRatio
         );
 
-        const basePaths = buildSvgPathsForVariation(
+        const baseBuilt = buildPathsForVariation(
           baseResolved.variation,
           cursorXPt,
           glyphBaselinePt,
@@ -868,7 +985,9 @@ export function layoutOverlayBox(
           sizeScale: jitter.sizeScale,
           variationIndex: baseResolved.variationIndex,
           isFallback: baseResolved.isFallback,
-          svgPaths: basePaths,
+          svgPaths: baseBuilt.svgPaths,
+          ...(baseBuilt.centerlinePaths ? { centerlinePaths: baseBuilt.centerlinePaths } : {}),
+          ...(baseBuilt.strokeWidth !== undefined ? { strokeWidth: baseBuilt.strokeWidth } : {}),
           role: 'base',
         });
 
@@ -880,7 +999,7 @@ export function layoutOverlayBox(
           const markBaselinePt = glyphBaselinePt + mark.dy * xHeightPt;
           const markTilt =
             mark.role === 'following' ? jitter.rotationDeg : jitter.rotationDeg * 0.55;
-          const markPaths = buildSvgPathsForVariation(
+          const markBuilt = buildPathsForVariation(
             markResolved.variation,
             markXPt,
             markBaselinePt,
@@ -901,7 +1020,9 @@ export function layoutOverlayBox(
             sizeScale: jitter.sizeScale,
             variationIndex: markResolved.variationIndex,
             isFallback: markResolved.isFallback,
-            svgPaths: markPaths,
+            svgPaths: markBuilt.svgPaths,
+            ...(markBuilt.centerlinePaths ? { centerlinePaths: markBuilt.centerlinePaths } : {}),
+            ...(markBuilt.strokeWidth !== undefined ? { strokeWidth: markBuilt.strokeWidth } : {}),
             role: mark.role,
           });
         }

@@ -223,19 +223,42 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
             {pageBoxes.map((box) => {
               const layout = boxLayouts.get(box.id);
               if (!layout || layout.glyphs.length === 0) return null;
-              const boxOpacity = getPenPresetConfig(box.penPreset).opacity;
+              const presetConfig = getPenPresetConfig(box.penPreset);
+              const boxOpacity = presetConfig.opacity;
+              const isBallpen = presetConfig.id === 'ballpen';
               return (
                 <g key={box.id}>
-                  {layout.glyphs.map((glyph, gIdx) =>
-                    glyph.svgPaths.map((d, pIdx) => (
+                  {layout.glyphs.map((glyph, gIdx) => {
+                    const color = glyph.isFallback ? '#94A3B8' : box.inkColor;
+                    const opacity = glyph.isFallback ? 0.36 : boxOpacity;
+                    if (
+                      isBallpen &&
+                      glyph.centerlinePaths &&
+                      glyph.centerlinePaths.length > 0 &&
+                      glyph.strokeWidth
+                    ) {
+                      return glyph.centerlinePaths.map((d, pIdx) => (
+                        <path
+                          key={`${gIdx}-c-${pIdx}`}
+                          d={d}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth={glyph.strokeWidth}
+                          strokeOpacity={opacity}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      ));
+                    }
+                    return glyph.svgPaths.map((d, pIdx) => (
                       <path
                         key={`${gIdx}-${pIdx}`}
                         d={d}
-                        fill={glyph.isFallback ? '#94A3B8' : box.inkColor}
-                        fillOpacity={glyph.isFallback ? 0.36 : boxOpacity}
+                        fill={color}
+                        fillOpacity={opacity}
                       />
-                    ))
-                  )}
+                    ));
+                  })}
                 </g>
               );
             })}

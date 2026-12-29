@@ -141,6 +141,111 @@ function drawCompactSvgPaths(
   page.node.addContentStream(streamRef);
 }
 
+const CENTERLINE_CMD_RE = /([ML])([^ML]*)/g;
+
+function fmtPdfWidth(n: number): string {
+  const r = Math.round(n * 100) / 100;
+  if (Math.abs(r) < 0.01) return '0.5';
+  return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/\.?0+$/, '');
+}
+
+/**
+ * Converts M/L vector centerline polylines into compact PDF stroked path operators
+ * (m/l/S). Paired with `1 J 1 j` (round cap & round join) this guarantees zero
+ * self-intersection artifacts or white pinholes on tight Thai loops at any zoom.
+ */
+function centerlinePathsToPdfOps(paths: string[]): string {
+  const chunks: string[] = [];
+  for (const pathStr of paths) {
+    if (!pathStr) continue;
+    let hasOps = false;
+    CENTERLINE_CMD_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = CENTERLINE_CMD_RE.exec(pathStr)) !== null) {
+      const cmd = match[1];
+      const nums = match[2].match(NUM_RE);
+      if (!nums || nums.length < 2) continue;
+      const x = fmtPdf(parseFloat(nums[0]));
+      const y = fmtPdf(parseFloat(nums[1]));
+      chunks.push(cmd === 'M' ? `${x} ${y} m` : `${x} ${y} l`);
+      hasOps = true;
+    }
+    if (hasOps) {
+      chunks.push('S');
+    }
+  }
+  return chunks.join('\n');
+}
+
+interface CenterlineGroup {
+  strokeWidth: number;
+  paths: string[];
+}
+
+function groupCenterlinesByWidth(
+  glyphs: Array<{
+    isFallback: boolean;
+    centerlinePaths?: string[];
+    strokeWidth?: number;
+  }>,
+  isFallbackGroup: boolean
+): CenterlineGroup[] {
+  const map = new Map<string, CenterlineGroup>();
+  for (const glyph of glyphs) {
+    if (glyph.isFallback !== isFallbackGroup) continue;
+    if (!glyph.centerlinePaths || glyph.centerlinePaths.length === 0 || !glyph.strokeWidth) continue;
+    const key = fmtPdfWidth(glyph.strokeWidth);
+    let group = map.get(key);
+    if (!group) {
+      group = { strokeWidth: Number(key), paths: [] };
+      map.set(key, group);
+    }
+    for (const p of glyph.centerlinePaths) {
+      if (p) group.paths.push(p);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function drawCompactCenterlinePaths(
+  pdfDoc: import('pdf-lib').PDFDocument,
+  page: import('pdf-lib').PDFPage,
+  groups: CenterlineGroup[],
+  pageHeightPt: number,
+  colorRgb: { r: number; g: number; b: number },
+  opacity?: number
+): void {
+  if (groups.length === 0) return;
+
+  let gsLine = '';
+  if (opacity !== undefined && opacity < 0.999) {
+    const gsDict = pdfDoc.context.obj({
+      Type: 'ExtGState',
+      ca: Number(opacity.toFixed(2)),
+      CA: Number(opacity.toFixed(2)),
+    });
+    const gsKey = page.node.newExtGState('GS', gsDict);
+    gsLine = `${gsKey.toString()} gs\n`;
+  }
+
+  const r = colorRgb.r.toFixed(3).replace(/\.?0+$/, '') || '0';
+  const g = colorRgb.g.toFixed(3).replace(/\.?0+$/, '') || '0';
+  const b = colorRgb.b.toFixed(3).replace(/\.?0+$/, '') || '0';
+
+  const bodyChunks: string[] = [];
+  for (const group of groups) {
+    const ops = centerlinePathsToPdfOps(group.paths);
+    if (!ops) continue;
+    bodyChunks.push(`${fmtPdfWidth(group.strokeWidth)} w\n${ops}`);
+  }
+  if (bodyChunks.length === 0) return;
+
+  const content = `q\n1 0 0 -1 0 ${fmtPdf(pageHeightPt)} cm\n${gsLine}1 J\n1 j\n${r} ${g} ${b} RG\n${bodyChunks.join('\n')}\nQ\n`;
+  const stream = pdfDoc.context.flateStream(content);
+  const streamRef = pdfDoc.context.register(stream);
+  page.node.addContentStream(streamRef);
+}
+
 function hexToRgbTuple(hex: string): { r: number; g: number; b: number } {
   const cleaned = hex.trim().replace(/^#/, '');
   const full =
@@ -300,35 +405,59 @@ export async function exportLayoutToVectorPdf(
       }
     }
 
-    // 6. Batch same-style SVG paths to avoid thousands of redundant q/gs/rg/Q operators
-    const inkPathChunks: string[] = [];
-    const fallbackPathChunks: string[] = [];
-    for (const line of layoutPage.lines) {
-      for (const glyph of line.glyphs) {
-        const target = glyph.isFallback ? fallbackPathChunks : inkPathChunks;
-        for (const svgPath of glyph.svgPaths) {
-          if (svgPath) target.push(svgPath);
+    // 6. Batch same-style vector paths (round-capped stroked centerlines for ballpen, filled outlines for fountain/pencil)
+    const penPresetConfig = getPenPresetConfig(writerSettings.penPreset);
+    const inkRgb = hexToRgbTuple(writerSettings.inkColor);
+    const fallbackRgb = { r: 0.58, g: 0.64, b: 0.72 };
+
+    if (penPresetConfig.id === 'ballpen') {
+      const pageGlyphs = layoutPage.lines.flatMap((line) => line.glyphs);
+      const inkGroups = groupCenterlinesByWidth(pageGlyphs, false);
+      const fallbackGroups = groupCenterlinesByWidth(pageGlyphs, true);
+      if (inkGroups.length > 0 || fallbackGroups.length > 0) {
+        drawCompactCenterlinePaths(pdfDoc, page, inkGroups, pageHeightPt, inkRgb, penPresetConfig.opacity);
+        drawCompactCenterlinePaths(pdfDoc, page, fallbackGroups, pageHeightPt, fallbackRgb, 0.36);
+      } else {
+        const inkPathChunks: string[] = [];
+        const fallbackPathChunks: string[] = [];
+        for (const glyph of pageGlyphs) {
+          const target = glyph.isFallback ? fallbackPathChunks : inkPathChunks;
+          for (const svgPath of glyph.svgPaths) {
+            if (svgPath) target.push(svgPath);
+          }
+        }
+        drawCompactSvgPaths(pdfDoc, page, inkPathChunks, pageHeightPt, inkRgb, penPresetConfig.opacity);
+        drawCompactSvgPaths(pdfDoc, page, fallbackPathChunks, pageHeightPt, fallbackRgb, 0.36);
+      }
+    } else {
+      const inkPathChunks: string[] = [];
+      const fallbackPathChunks: string[] = [];
+      for (const line of layoutPage.lines) {
+        for (const glyph of line.glyphs) {
+          const target = glyph.isFallback ? fallbackPathChunks : inkPathChunks;
+          for (const svgPath of glyph.svgPaths) {
+            if (svgPath) target.push(svgPath);
+          }
         }
       }
-    }
 
-    const penPresetConfig = getPenPresetConfig(writerSettings.penPreset);
-    drawCompactSvgPaths(
-      pdfDoc,
-      page,
-      inkPathChunks,
-      pageHeightPt,
-      hexToRgbTuple(writerSettings.inkColor),
-      penPresetConfig.opacity
-    );
-    drawCompactSvgPaths(
-      pdfDoc,
-      page,
-      fallbackPathChunks,
-      pageHeightPt,
-      { r: 0.58, g: 0.64, b: 0.72 },
-      0.36
-    );
+      drawCompactSvgPaths(
+        pdfDoc,
+        page,
+        inkPathChunks,
+        pageHeightPt,
+        inkRgb,
+        penPresetConfig.opacity
+      );
+      drawCompactSvgPaths(
+        pdfDoc,
+        page,
+        fallbackPathChunks,
+        pageHeightPt,
+        fallbackRgb,
+        0.36
+      );
+    }
 
     // 7. Heading red underlines (#C62828)
     for (const line of layoutPage.lines) {
@@ -498,6 +627,19 @@ export async function exportOverlayToVectorPdf(
     const { height: pageHeightPt } = page.getSize();
     const layout = layoutOverlayBox(box, profile, humanizerSettings);
 
+    const boxPresetConfig = getPenPresetConfig(box.penPreset);
+    const inkRgb = hexToRgbTuple(box.inkColor);
+
+    if (boxPresetConfig.id === 'ballpen') {
+      const inkGroups = groupCenterlinesByWidth(layout.glyphs, false);
+      const fallbackGroups = groupCenterlinesByWidth(layout.glyphs, true);
+      if (inkGroups.length > 0 || fallbackGroups.length > 0) {
+        drawCompactCenterlinePaths(pdfDoc, page, inkGroups, pageHeightPt, inkRgb, boxPresetConfig.opacity);
+        drawCompactCenterlinePaths(pdfDoc, page, fallbackGroups, pageHeightPt, fallbackRgb, 0.36);
+        continue;
+      }
+    }
+
     const inkPaths: string[] = [];
     const fallbackPaths: string[] = [];
     for (const glyph of layout.glyphs) {
@@ -507,13 +649,12 @@ export async function exportOverlayToVectorPdf(
       }
     }
 
-    const boxPresetConfig = getPenPresetConfig(box.penPreset);
     drawCompactSvgPaths(
       pdfDoc,
       page,
       inkPaths,
       pageHeightPt,
-      hexToRgbTuple(box.inkColor),
+      inkRgb,
       boxPresetConfig.opacity
     );
     drawCompactSvgPaths(pdfDoc, page, fallbackPaths, pageHeightPt, fallbackRgb, 0.36);

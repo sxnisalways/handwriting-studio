@@ -163,18 +163,32 @@ export function renderPageToCanvas(
   ctx.textAlign = 'center';
   ctx.fillText(`- ${page.pageNumber} -`, pageWidthPt / 2, pageHeightPt - 22);
 
-  // Draw glyph vector outlines
+  // Draw glyph vector strokes (round-capped centerlines for ballpen, filled outlines for fountain/pencil)
   const inkColor = writerSettings.inkColor;
   const presetConfig = getPenPresetConfig(writerSettings.penPreset);
   const inkOpacity = presetConfig.opacity;
+  const isBallpen = presetConfig.id === 'ballpen';
   for (const line of page.lines) {
     for (const glyph of line.glyphs) {
       ctx.save();
-      ctx.fillStyle = glyph.isFallback ? '#94A3B8' : inkColor;
+      const color = glyph.isFallback ? '#94A3B8' : inkColor;
       ctx.globalAlpha = glyph.isFallback ? 0.36 : inkOpacity;
-      for (const svgPath of glyph.svgPaths) {
-        if (typeof Path2D !== 'undefined') {
-          ctx.fill(new Path2D(svgPath));
+      if (isBallpen && glyph.centerlinePaths && glyph.centerlinePaths.length > 0 && glyph.strokeWidth) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = glyph.strokeWidth;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const svgPath of glyph.centerlinePaths) {
+          if (svgPath && typeof Path2D !== 'undefined') {
+            ctx.stroke(new Path2D(svgPath));
+          }
+        }
+      } else {
+        ctx.fillStyle = color;
+        for (const svgPath of glyph.svgPaths) {
+          if (svgPath && typeof Path2D !== 'undefined') {
+            ctx.fill(new Path2D(svgPath));
+          }
         }
       }
       ctx.restore();

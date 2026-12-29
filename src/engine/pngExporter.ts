@@ -24,11 +24,11 @@ export interface TransparentPngOptions {
   maxPixels?: number;
 }
 
-const SVG_CMD_RE = /([MQZ])([^MQZ]*)/g;
+const SVG_CMD_RE = /([MLQZ])([^MLQZ]*)/g;
 const NUM_RE = /-?\d*\.?\d+/g;
 
 /**
- * Computes a safe canvas scale factor so iPad Safari never produces a blank canvas
+ * Calculates a safe canvas scale factor so iPad Safari never produces a blank canvas
  * by exceeding either edge limit (4096 px) or total pixel budget (16M px).
  */
 export function computeSafePngScale(
@@ -56,7 +56,7 @@ export function computeSafePngScale(
 }
 
 /**
- * Calculates the tight bounding box of all drawn ink (glyph SVG paths and heading underlines)
+ * Calculates the tight bounding box of all drawn ink (glyph SVG paths/centerlines and heading underlines)
  * in page point coordinates, expanded by optional padding in points.
  */
 export function computeInkBoundsPt(page: LayoutPage, paddingPt: number = 0): InkBoundsPt | null {
@@ -65,17 +65,21 @@ export function computeInkBoundsPt(page: LayoutPage, paddingPt: number = 0): Ink
   let maxX = -Infinity;
   let maxY = -Infinity;
 
-  const includePoint = (x: number, y: number) => {
+  const includePoint = (x: number, y: number, radiusPt = 0) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
+    if (x - radiusPt < minX) minX = x - radiusPt;
+    if (y - radiusPt < minY) minY = y - radiusPt;
+    if (x + radiusPt > maxX) maxX = x + radiusPt;
+    if (y + radiusPt > maxY) maxY = y + radiusPt;
   };
 
   for (const line of page.lines) {
     for (const glyph of line.glyphs) {
-      for (const pathStr of glyph.svgPaths) {
+      const useCenterline =
+        glyph.centerlinePaths && glyph.centerlinePaths.length > 0 && glyph.strokeWidth;
+      const pathsToScan = useCenterline ? glyph.centerlinePaths! : glyph.svgPaths;
+      const halfStrokePt = useCenterline ? (glyph.strokeWidth ?? 1) * 0.5 : 0;
+      for (const pathStr of pathsToScan) {
         if (!pathStr) continue;
         SVG_CMD_RE.lastIndex = 0;
         let match: RegExpExecArray | null;
@@ -85,7 +89,7 @@ export function computeInkBoundsPt(page: LayoutPage, paddingPt: number = 0): Ink
           const nums = match[2].match(NUM_RE);
           if (!nums) continue;
           for (let i = 0; i + 1 < nums.length; i += 2) {
-            includePoint(parseFloat(nums[i]), parseFloat(nums[i + 1]));
+            includePoint(parseFloat(nums[i]), parseFloat(nums[i + 1]), halfStrokePt);
           }
         }
       }
@@ -174,15 +178,29 @@ export async function renderLayoutPageToTransparentPngBlob(
   const inkColor = writerSettings.inkColor;
   const presetConfig = getPenPresetConfig(writerSettings.penPreset);
   const inkOpacity = presetConfig.opacity;
+  const isBallpen = presetConfig.id === 'ballpen';
 
   for (const line of page.lines) {
     for (const glyph of line.glyphs) {
       ctx.save();
-      ctx.fillStyle = glyph.isFallback ? '#94A3B8' : inkColor;
+      const color = glyph.isFallback ? '#94A3B8' : inkColor;
       ctx.globalAlpha = glyph.isFallback ? 0.36 : inkOpacity;
-      for (const svgPath of glyph.svgPaths) {
-        if (svgPath && typeof Path2D !== 'undefined') {
-          ctx.fill(new Path2D(svgPath));
+      if (isBallpen && glyph.centerlinePaths && glyph.centerlinePaths.length > 0 && glyph.strokeWidth) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = glyph.strokeWidth;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const svgPath of glyph.centerlinePaths) {
+          if (svgPath && typeof Path2D !== 'undefined') {
+            ctx.stroke(new Path2D(svgPath));
+          }
+        }
+      } else {
+        ctx.fillStyle = color;
+        for (const svgPath of glyph.svgPaths) {
+          if (svgPath && typeof Path2D !== 'undefined') {
+            ctx.fill(new Path2D(svgPath));
+          }
         }
       }
       ctx.restore();

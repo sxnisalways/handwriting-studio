@@ -781,23 +781,53 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   />
                 </label>
 
-                <label className="block space-y-1 text-xs">
-                  <div className="flex justify-between gap-2 font-medium">
-                    <span>ระยะบรรทัด</span>
-                    <span className="shrink-0 text-[#1A3C8B]">{writerSettings.lineHeight} pt</span>
+                <div className="space-y-1.5 text-xs">
+                  <label className="block space-y-1">
+                    <div className="flex justify-between gap-2 font-medium">
+                      <span>ระยะบรรทัด</span>
+                      <span className="shrink-0 text-[#1A3C8B]">{writerSettings.lineHeight} pt</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={20}
+                      max={42}
+                      step={1}
+                      value={writerSettings.lineHeight}
+                      onChange={(e) =>
+                        setWriterSettings((prev) => ({ ...prev, lineHeight: Number(e.target.value) }))
+                      }
+                      className="w-full"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-1" role="group" aria-label="GoodNotes Line-Spacing Presets">
+                    {[
+                      { pt: 24, label: '24 แคบ' },
+                      { pt: 28, label: '28 GN' },
+                      { pt: 32, label: '32' },
+                      { pt: 36, label: '36 กว้าง' },
+                    ].map((preset) => {
+                      const active = writerSettings.lineHeight === preset.pt;
+                      return (
+                        <button
+                          key={preset.pt}
+                          type="button"
+                          data-testid={`line-spacing-preset-${preset.pt}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setWriterSettings((prev) => ({ ...prev, lineHeight: preset.pt }))
+                          }
+                          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold leading-none transition ${
+                            active
+                              ? 'border-[#1A3C8B] bg-[#1A3C8B] text-white'
+                              : 'border-[#D8D0C0] bg-[#FAF8F3] text-[#374151] hover:bg-[#F1EDE4]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
-                  <input
-                    type="range"
-                    min={20}
-                    max={42}
-                    step={1}
-                    value={writerSettings.lineHeight}
-                    onChange={(e) =>
-                      setWriterSettings((prev) => ({ ...prev, lineHeight: Number(e.target.value) }))
-                    }
-                    className="w-full"
-                  />
-                </label>
+                </div>
 
                 <label className="block space-y-1 text-xs">
                   <div className="flex justify-between gap-2 font-medium">
@@ -872,14 +902,43 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   </h3>
                   <p className="text-[11px] text-[#5C6472]">Seed: #{humanizerSettings.seed}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleRerandomize}
-                  className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-1.5 text-xs font-semibold text-[#1F2430] transition hover:bg-[#F1EDE4]"
-                >
-                  <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>สุ่มใหม่ (Re-randomize)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="toggle-straight-lines-btn"
+                    aria-pressed={
+                      humanizerSettings.baselineDrift === 0 &&
+                      (humanizerSettings.marginDrift ?? 0) === 0
+                    }
+                    onClick={() =>
+                      setHumanizerSettings((prev) => {
+                        const isStraight =
+                          prev.baselineDrift === 0 && (prev.marginDrift ?? 0) === 0;
+                        return {
+                          ...prev,
+                          baselineDrift: isStraight ? DEFAULT_HUMANIZER_SETTINGS.baselineDrift : 0,
+                          marginDrift: isStraight ? DEFAULT_HUMANIZER_SETTINGS.marginDrift : 0,
+                        };
+                      })
+                    }
+                    className={`touch-control inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      humanizerSettings.baselineDrift === 0 &&
+                      (humanizerSettings.marginDrift ?? 0) === 0
+                        ? 'border-[#1A3C8B] bg-[#1A3C8B] text-white shadow-sm'
+                        : 'border-[#1A3C8B]/30 bg-[#F4F7FC] text-[#1A3C8B] hover:bg-[#E8EEF9]'
+                    }`}
+                  >
+                    <span>ตรงบรรทัดเป๊ะ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRerandomize}
+                    className="touch-control inline-flex items-center gap-1.5 rounded-xl border border-[#D8D0C0] bg-[#FAF8F3] px-3 py-1.5 text-xs font-semibold text-[#1F2430] transition hover:bg-[#F1EDE4]"
+                  >
+                    <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>สุ่มใหม่ (Re-randomize)</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -951,12 +1010,13 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     <span>คลื่นบรรทัด (Baseline Drift)</span>
                     <span className="text-[#1A3C8B]">{humanizerSettings.baselineDrift}%</span>
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={5}
-                    value={humanizerSettings.baselineDrift}
+                    <input
+                      type="range"
+                      data-testid="slider-baseline-drift"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={humanizerSettings.baselineDrift}
                     onChange={(e) =>
                       setHumanizerSettings((prev) => ({
                         ...prev,
@@ -1026,7 +1086,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     <div className="flex justify-between gap-2 font-medium">
                       <span className="truncate">ขอบซ้าย/เอียงบรรทัด (Margin Drift)</span>
                       <span className="shrink-0 text-[#1A3C8B]">
-                        {humanizerSettings.marginDrift ?? 30}%
+                        {humanizerSettings.marginDrift ?? 8}%
                       </span>
                     </div>
                     <input
@@ -1034,8 +1094,8 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                       data-testid="slider-margin-drift"
                       min={0}
                       max={100}
-                      step={5}
-                      value={humanizerSettings.marginDrift ?? 30}
+                      step={1}
+                      value={humanizerSettings.marginDrift ?? 8}
                       onChange={(e) =>
                         setHumanizerSettings((prev) => ({
                           ...prev,
@@ -1161,6 +1221,9 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   </h3>
                   <p className="text-[11px] leading-snug text-[#5C6472]">
                     ส่งออกเฉพาะหมึกลายมือพื้นหลังโปร่งใส (4x Ultra-Sharp, ตัดขอบพอดีหมึก) เพื่อวาง ย่อขยาย และลบได้อิสระใน GoodNotes
+                  </p>
+                  <p className="mt-1 text-[11px] leading-snug text-[#1A3C8B]/85">
+                    เคล็ดลับ: ลากย่อขยายสติกเกอร์ให้ตรงกับเส้นบรรทัดใน GoodNotes ได้เนียนๆ (แนะนำกดปุ่ม <strong>ตรงบรรทัดเป๊ะ</strong> ด้านซ้ายหากวางทับกระดาษมีเส้น)
                   </p>
                 </div>
               </div>
