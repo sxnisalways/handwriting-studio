@@ -119,7 +119,7 @@ describe('humanizer — anti-repeat variation picker and deterministic seeding',
     expect(fallbackCount).toBe(0);
   });
 
-  it('applies deterministic bounded micro-morphing within ±3% of x-height (AC-3)', () => {
+  it('applies deterministic bounded micro-morphing within ±5% of x-height (Humanizer v3 AC-2)', () => {
     const stroke: StrokePoint[][] = [
       Array.from({ length: 16 }, (_, i) => [i * 0.04, -i * 0.05, 0.5] as StrokePoint),
     ];
@@ -133,8 +133,8 @@ describe('humanizer — anti-repeat variation picker and deterministic seeding',
     expect(a).not.toEqual(c);
 
     for (let i = 0; i < stroke[0].length; i++) {
-      expect(Math.abs(a[0][i][0] - stroke[0][i][0])).toBeLessThanOrEqual(0.03);
-      expect(Math.abs(a[0][i][1] - stroke[0][i][1])).toBeLessThanOrEqual(0.03);
+      expect(Math.abs(a[0][i][0] - stroke[0][i][0])).toBeLessThanOrEqual(0.05 + 1e-9);
+      expect(Math.abs(a[0][i][1] - stroke[0][i][1])).toBeLessThanOrEqual(0.05 + 1e-9);
     }
   });
 

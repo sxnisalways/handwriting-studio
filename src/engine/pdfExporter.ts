@@ -459,17 +459,36 @@ export async function exportLayoutToVectorPdf(
       );
     }
 
-    // 7. Heading red underlines (#C62828)
+    // 7. Heading red underlines (#C62828) — organic seeded polyline matching Canvas & PNG
     for (const line of layoutPage.lines) {
       if (!line.underline) continue;
-      const pdfY = pageHeightPt - line.underline.yPt;
-      page.drawLine({
-        start: { x: line.underline.startXPt, y: pdfY },
-        end: { x: line.underline.endXPt, y: pdfY },
-        thickness: line.underline.thicknessPt,
-        color: hexToRgb(pdfLib, line.underline.color),
-        lineCap: pdfLib.LineCapStyle.Round,
-      });
+      const ul = line.underline;
+      if (ul.points && ul.points.length >= 2) {
+        const rgb = hexToRgbTuple(ul.color);
+        const r = rgb.r.toFixed(3).replace(/\.?0+$/, '') || '0';
+        const g = rgb.g.toFixed(3).replace(/\.?0+$/, '') || '0';
+        const b = rgb.b.toFixed(3).replace(/\.?0+$/, '') || '0';
+        const segOps: string[] = [];
+        for (let i = 0; i < ul.points.length; i++) {
+          const pt = ul.points[i];
+          const op = i === 0 ? 'm' : 'l';
+          segOps.push(`${fmtPdf(pt.xPt)} ${fmtPdf(pt.yPt)} ${op}`);
+        }
+        segOps.push('S');
+        const content = `q\n1 0 0 -1 0 ${fmtPdf(pageHeightPt)} cm\n1 J\n1 j\n${fmtPdfWidth(ul.thicknessPt)} w\n${r} ${g} ${b} RG\n${segOps.join('\n')}\nQ\n`;
+        const stream = pdfDoc.context.flateStream(content);
+        const streamRef = pdfDoc.context.register(stream);
+        page.node.addContentStream(streamRef);
+      } else {
+        const pdfY = pageHeightPt - ul.yPt;
+        page.drawLine({
+          start: { x: ul.startXPt, y: pdfY },
+          end: { x: ul.endXPt, y: pdfY },
+          thickness: ul.thicknessPt,
+          color: hexToRgb(pdfLib, ul.color),
+          lineCap: pdfLib.LineCapStyle.Round,
+        });
+      }
     }
   }
 

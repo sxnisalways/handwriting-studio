@@ -67,9 +67,13 @@ export interface GlyphJitter {
   sizeScale: number;
   rotationDeg: number;
   spacingScale: number;
+  scaleX: number;
+  scaleY: number;
+  shearX: number;
+  strokeWidthScale: number;
 }
 
-export const MAX_MICRO_MORPH_XHEIGHT_RATIO = 0.025; // ±2.5% of x-height at 100
+export const MAX_MICRO_MORPH_XHEIGHT_RATIO = 0.05; // ±5% of x-height at 100
 export const MAX_SLANT_MOMENTUM_ALPHA = 0.78;
 export const MAX_MARGIN_WANDER_PT = 2.5;
 export const MAX_LINE_SLOPE_PT = 1.8;
@@ -115,28 +119,53 @@ export function computeGlyphJitter(
   const sizeRatio = clamp(settings.sizeJitter, 0, 10) / 100;
   const maxTilt = clamp(settings.tiltJitter, 0, 5);
   const spacingRatio = clamp(settings.spacingJitter, 0, 12) / 100;
+  const morphStrength =
+    clamp(settings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 55, 0, 100) / 100;
+
   const sampleTilt = (rng() * 2 - 1) * maxTilt;
   const rotationDeg = slantTracker
     ? slantTracker.next(sampleTilt, maxTilt, settings.slantMomentum)
     : sampleTilt;
 
+  const sizeScale = 1 + (rng() * 2 - 1) * sizeRatio;
+  const spacingScale = 1 + (rng() * 2 - 1) * spacingRatio;
+
+  // Humanizer v3: subtle independent aspect ratio, horizontal shear, and stroke thickness variance
+  const aspectAmpX = Math.max(sizeRatio * 0.5, morphStrength * 0.05);
+  const aspectAmpY = Math.max(sizeRatio * 0.4, morphStrength * 0.04);
+  const scaleX = clamp(sizeScale * (1 + (rng() * 2 - 1) * aspectAmpX), 0.88, 1.12);
+  const scaleY = clamp(sizeScale * (1 + (rng() * 2 - 1) * aspectAmpY), 0.88, 1.12);
+
+  const shearAmp =
+    maxTilt > 0 || morphStrength > 0
+      ? Math.min(0.06, Math.max(morphStrength * 0.035, (maxTilt / 5) * 0.045))
+      : 0;
+  const shearFromSlant = maxTilt > 0 ? (rotationDeg / 5) * 0.025 : 0;
+  const shearX = clamp(shearFromSlant + (rng() * 2 - 1) * shearAmp, -0.06, 0.06);
+
+  const strokeWidthScale = clamp(1 + (rng() * 2 - 1) * 0.06 * morphStrength, 0.94, 1.06);
+
   return {
-    sizeScale: 1 + (rng() * 2 - 1) * sizeRatio,
+    sizeScale,
     rotationDeg,
-    spacingScale: 1 + (rng() * 2 - 1) * spacingRatio,
+    spacingScale,
+    scaleX,
+    scaleY,
+    shearX,
+    strokeWidthScale,
   };
 }
 
 /**
  * Smooth low-frequency sinusoidal 2D displacement along normalized stroke arc-length t.
- * Strictly bounded to ±2.5% of x-height at microMorph=100 (~±0.875% at default 35).
+ * Strictly bounded to ±5% of x-height at microMorph=100 (~±2.75% at default 55).
  */
 export function applyMicroMorph(
   strokes: StrokePoint[][],
   seed: number,
   microMorphPercent?: number
 ): StrokePoint[][] {
-  const raw = microMorphPercent ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
+  const raw = microMorphPercent ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 55;
   const strength = clamp(raw, 0, 100) / 100;
   if (strength === 0) {
     return strokes;

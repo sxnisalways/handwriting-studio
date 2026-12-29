@@ -97,8 +97,14 @@ export function computeInkBoundsPt(page: LayoutPage, paddingPt: number = 0): Ink
 
     if (line.underline) {
       const halfThick = Math.max(0.5, line.underline.thicknessPt * 0.5) + 0.75;
-      includePoint(line.underline.startXPt, line.underline.yPt - halfThick);
-      includePoint(line.underline.endXPt, line.underline.yPt + halfThick);
+      if (line.underline.points && line.underline.points.length >= 2) {
+        for (const pt of line.underline.points) {
+          includePoint(pt.xPt, pt.yPt, halfThick);
+        }
+      } else {
+        includePoint(line.underline.startXPt, line.underline.yPt - halfThick);
+        includePoint(line.underline.endXPt, line.underline.yPt + halfThick);
+      }
     }
   }
 

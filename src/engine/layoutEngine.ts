@@ -26,6 +26,7 @@ import {
   extractNikhahitVariation,
   getFallbackGlyphVariation,
   getSvgPathFromStroke,
+  isKnownPackChar,
   renderStrokeOutline,
 } from './strokeUtils';
 import {
@@ -102,6 +103,10 @@ export interface RenderedGlyphPlacement {
   baselineYPt: number;
   rotationDeg: number;
   sizeScale: number;
+  scaleX?: number;
+  scaleY?: number;
+  shearX?: number;
+  strokeWidthScale?: number;
   variationIndex: number;
   isFallback: boolean;
   svgPaths: string[];
@@ -110,12 +115,57 @@ export interface RenderedGlyphPlacement {
   role: 'base' | 'lower' | 'upper' | 'tone' | 'following' | 'extra';
 }
 
+export interface UnderlinePoint {
+  xPt: number;
+  yPt: number;
+}
+
 export interface LayoutLineUnderline {
   startXPt: number;
   endXPt: number;
   yPt: number;
   color: string;
   thicknessPt: number;
+  points?: UnderlinePoint[];
+}
+
+/**
+ * Generates a deterministic, seeded hand-drawn polyline (6–10 control points)
+ * for `#` red heading underlines with subtle vertical wave (±0.6 pt), gentle
+ * overall slope (±0.4 pt), and natural left/right overshoot (-1 pt to +3 pt).
+ */
+export function buildOrganicUnderlinePoints(
+  startXPt: number,
+  endXPt: number,
+  yPt: number,
+  seed: number
+): UnderlinePoint[] {
+  const rng = createSeededRng(seed >>> 0);
+  const leftOvershoot = -1 + rng() * 4;
+  const rightOvershoot = -1 + rng() * 4;
+  const x0 = startXPt - leftOvershoot;
+  const x1 = Math.max(x0 + 8, endXPt + rightOvershoot);
+
+  const count = 6 + Math.floor(rng() * 5); // 6..10 points inclusive
+  const slopeSpan = (rng() * 2 - 1) * 0.4; // overall slope within ±0.4 pt
+  const phase = rng() * Math.PI * 2;
+  const freq = 0.75 + rng() * 1.1;
+  const waveAmp = 0.25 + rng() * 0.27; // subtle wave well within ±0.6 pt
+
+  const points: UnderlinePoint[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    const x = x0 + (x1 - x0) * t;
+    const slopeY = slopeSpan * (t - 0.5);
+    const waveY = Math.sin(t * Math.PI * 2 * freq + phase) * waveAmp;
+    const micro = (rng() * 2 - 1) * 0.06;
+    const dy = clamp(slopeY + waveY + micro, -0.78, 0.78);
+    points.push({
+      xPt: Number(x.toFixed(2)),
+      yPt: Number((yPt + dy).toFixed(2)),
+    });
+  }
+  return points;
 }
 
 export interface LayoutClusterSpan {
@@ -154,6 +204,7 @@ export interface LayoutDocumentResult {
   pageHeightPt: number;
   orientation: PageOrientation;
   missingChars: string[];
+  skippedUnsupportedChars?: string[];
   totalGlyphs: number;
   paperLineSpacingPt: number;
 }
@@ -276,10 +327,17 @@ export function computeRuledLineYs(
   return { ys, spacing };
 }
 
+function isRenderableInProfile(char: string, profile: HandwritingProfile): boolean {
+  if (char === ' ' || char === '\t' || char === '\n') return true;
+  if (profile.glyphs[char] && profile.glyphs[char].length > 0) return true;
+  return isKnownPackChar(char);
+}
+
 function getMetricsForChar(
   profile: HandwritingProfile,
   char: string,
-  missingSet: Set<string>
+  missingSet: Set<string>,
+  skippedSet?: Set<string>
 ): GlyphMetrics {
   if (char === ' ' || char === '\t') {
     return {
@@ -306,6 +364,14 @@ function getMetricsForChar(
     };
   }
 
+  if (!isKnownPackChar(char)) {
+    skippedSet?.add(char);
+    return {
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+      advanceWidth: 0,
+    };
+  }
+
   missingSet.add(char);
   const fallback = getFallbackGlyphVariation(char);
   return {
@@ -319,7 +385,9 @@ function transformPointsToPage(
   originXPt: number,
   baselineYPt: number,
   xHeightPt: number,
-  sizeScale: number,
+  scaleX: number,
+  scaleY: number,
+  shearX: number,
   rotationDeg: number,
   pivotXNorm: number,
   pivotYNorm: number
@@ -327,14 +395,16 @@ function transformPointsToPage(
   const rad = (rotationDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const effScale = xHeightPt * sizeScale;
+  const effScaleX = xHeightPt * scaleX;
+  const effScaleY = xHeightPt * scaleY;
 
   return strokes.map((stroke) =>
     stroke.map(([nx, ny, p]) => {
-      const lx = (nx - pivotXNorm) * effScale;
-      const ly = (ny - pivotYNorm) * effScale;
-      const rx = lx * cos - ly * sin;
-      const ry = lx * sin + ly * cos;
+      const lx = (nx - pivotXNorm) * effScaleX;
+      const ly = (ny - pivotYNorm) * effScaleY;
+      const sx = lx + ly * shearX;
+      const rx = sx * cos - ly * sin;
+      const ry = sx * sin + ly * cos;
       return [
         originXPt + pivotXNorm * xHeightPt + rx,
         baselineYPt + pivotYNorm * xHeightPt + ry,
@@ -445,7 +515,10 @@ function buildPathsForVariation(
   baselineYPt: number,
   xHeightPt: number,
   penWidthPt: number,
-  sizeScale: number,
+  scaleX: number,
+  scaleY: number,
+  shearX: number,
+  strokeWidthScale: number,
   rotationDeg: number,
   role: RenderedGlyphPlacement['role'],
   penPreset?: PenPreset,
@@ -463,17 +536,21 @@ function buildPathsForVariation(
     originXPt,
     baselineYPt,
     xHeightPt,
-    sizeScale,
+    scaleX,
+    scaleY,
+    shearX,
     rotationDeg,
     pivotX,
     pivotY
   );
 
-  // Slightly finer stroke width on small Thai combining marks keeps stacked tone marks crisp
-  const strokeSize =
+  // Slightly finer stroke width on small Thai combining marks keeps stacked tone marks crisp;
+  // multiply by per-glyph strokeWidthScale ([0.94, 1.06]) for Humanizer v3 organic weight variation.
+  const baseStrokeSize =
     role === 'upper' || role === 'tone' || role === 'lower' || role === 'extra'
       ? Math.max(0.85, penWidthPt * 0.88)
       : Math.max(1.0, penWidthPt);
+  const strokeSize = Math.max(0.5, baseStrokeSize * clamp(strokeWidthScale, 0.94, 1.06));
 
   // TASK-009: Ball pen uses true round-capped/round-joined vector centerlines (zero pinholes/gaps)
   if ((penPreset ?? 'ballpen') === 'ballpen') {
@@ -541,10 +618,11 @@ export function layoutDocument(
   const picker = new VariationPicker();
   const slantTracker = new SlantMomentumTracker();
   const missingSet = new Set<string>();
+  const skippedUnsupportedSet = new Set<string>();
   const kerningEnabled =
     humanizerSettings.opticalKerning ?? DEFAULT_HUMANIZER_SETTINGS.opticalKerning ?? true;
   const microMorphPercent =
-    humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
+    humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 55;
   const orientation: PageOrientation = writerSettings.pageOrientation ?? 'portrait';
   const { widthPt: pageWidthPt, heightPt: pageHeightPt } = getPageDimensionsPt(orientation);
   const letterSpacingPct = writerSettings.letterSpacing ?? DEFAULT_WRITER_SETTINGS.letterSpacing ?? 10;
@@ -585,7 +663,8 @@ export function layoutDocument(
     ? pageHeightPt - CORNELL_SUMMARY_HEIGHT_PT - 8
     : pageHeightPt - PAGE_MARGIN_BOTTOM_PT;
 
-  const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
+  const metricsGetter = (ch: string) =>
+    getMetricsForChar(profile, ch, missingSet, skippedUnsupportedSet);
   const measureCluster = (cluster: ThaiCluster) => {
     const isWhitespace = cluster.base === ' ' || cluster.base === '\t';
     const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
@@ -677,14 +756,14 @@ export function layoutDocument(
         naturalWrap,
         lineMaxWidthFn,
         minBreakGapPt: 28,
-        maxSqueezeRatio: 0.94,
+        maxSqueezeRatio: 0.90,
         xHeightPt: lineXHeightPt,
       }
     );
 
     for (const wrapped of wrappedLines) {
       const { clusters, clusterOffsets, advanceScale } = wrapped;
-      const lineAdvanceScale = clamp(advanceScale, 0.94, 1.0);
+      const lineAdvanceScale = clamp(advanceScale, 0.90, 1.0);
       const sourceStart = currentParagraphStart + headingPrefixLen + wrapped.sourceStart;
       const sourceEnd = currentParagraphStart + headingPrefixLen + wrapped.sourceEnd;
       const sourceText = sanitizedText.slice(sourceStart, sourceEnd);
@@ -724,6 +803,18 @@ export function layoutDocument(
           continue;
         }
 
+        // Zero-tofu guarantee: skip unsupported symbols/emoji completely (no box/cross glyph rendered)
+        if (!isRenderableInProfile(cluster.base, profile)) {
+          skippedUnsupportedSet.add(cluster.base);
+          clusterSpans.push({
+            start: spanStart,
+            end: spanEnd,
+            xPt: cursorXPt,
+            advancePt: 0,
+          });
+          continue;
+        }
+
         const xRatio = clamp((cursorXPt - lineStartXPt) / contentWidthPt, 0, 1);
         const driftPt =
           computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
@@ -739,6 +830,10 @@ export function layoutDocument(
         const chosenMarks = new Map<string, { variation: GlyphVariation; variationIndex: number; isFallback: boolean }>();
         for (const mChar of [cluster.lowerVowel, cluster.upperVowel, cluster.toneMark, cluster.followingVowel, ...cluster.extraMarks]) {
           if (mChar && !chosenMarks.has(mChar)) {
+            if (!isRenderableInProfile(mChar, profile)) {
+              skippedUnsupportedSet.add(mChar);
+              continue;
+            }
             chosenMarks.set(mChar, resolveVariationForChar(mChar, profile, picker, rng));
           }
         }
@@ -770,7 +865,10 @@ export function layoutDocument(
           glyphBaselinePt,
           lineXHeightPt,
           linePenWidthPt,
-          jitter.sizeScale,
+          jitter.scaleX,
+          jitter.scaleY,
+          jitter.shearX,
+          jitter.strokeWidthScale,
           jitter.rotationDeg,
           'base',
           writerSettings.penPreset,
@@ -784,6 +882,10 @@ export function layoutDocument(
           baselineYPt: glyphBaselinePt,
           rotationDeg: jitter.rotationDeg,
           sizeScale: isHeading ? jitter.sizeScale * HEADING_SCALE : jitter.sizeScale,
+          scaleX: jitter.scaleX,
+          scaleY: jitter.scaleY,
+          shearX: jitter.shearX,
+          strokeWidthScale: jitter.strokeWidthScale,
           variationIndex: baseResolved.variationIndex,
           isFallback: baseResolved.isFallback,
           svgPaths: baseBuilt.svgPaths,
@@ -794,6 +896,10 @@ export function layoutDocument(
         totalGlyphs += 1;
 
         for (const mark of shaped.marks) {
+          if (!isRenderableInProfile(mark.char, profile)) {
+            skippedUnsupportedSet.add(mark.char);
+            continue;
+          }
           const markResolved =
             chosenMarks.get(mark.char) ?? resolveVariationForChar(mark.char, profile, picker, rng);
           const markMorphSeed = Math.floor(rng() * 0xffffffff);
@@ -809,7 +915,10 @@ export function layoutDocument(
             markBaselinePt,
             lineXHeightPt,
             linePenWidthPt,
-            jitter.sizeScale,
+            jitter.scaleX,
+            jitter.scaleY,
+            jitter.shearX * 0.65,
+            jitter.strokeWidthScale,
             markTilt,
             mark.role,
             writerSettings.penPreset,
@@ -822,6 +931,10 @@ export function layoutDocument(
             baselineYPt: markBaselinePt,
             rotationDeg: markTilt,
             sizeScale: isHeading ? jitter.sizeScale * HEADING_SCALE : jitter.sizeScale,
+            scaleX: jitter.scaleX,
+            scaleY: jitter.scaleY,
+            shearX: jitter.shearX * 0.65,
+            strokeWidthScale: jitter.strokeWidthScale,
             variationIndex: markResolved.variationIndex,
             isFallback: markResolved.isFallback,
             svgPaths: markBuilt.svgPaths,
@@ -870,13 +983,19 @@ export function layoutDocument(
         clusterSpans,
       };
       if (isHeading && placedGlyphs.length > 0) {
+        const startXPt = Number(lineStartXPt.toFixed(2));
+        const endXPt = Number(Math.max(lineStartXPt + lineXHeightPt * 0.5, lastRenderedEndXPt).toFixed(2));
+        const yPt = Number((currentBaselinePt + lineXHeightPt * 0.24).toFixed(2));
+        const underlineSeed =
+          (humanizerSettings.seed + currentPage.pageIndex * 10000 + globalLineIndex * 31 + 0x9e3779b9) >>> 0;
         lineObj.isHeading = true;
         lineObj.underline = {
-          startXPt: Number(lineStartXPt.toFixed(2)),
-          endXPt: Number(Math.max(lineStartXPt + lineXHeightPt * 0.5, lastRenderedEndXPt).toFixed(2)),
-          yPt: Number((currentBaselinePt + lineXHeightPt * 0.24).toFixed(2)),
+          startXPt,
+          endXPt,
+          yPt,
           color: HEADING_UNDERLINE_COLOR,
           thicknessPt: Number(Math.max(1.2, linePenWidthPt * 0.95).toFixed(2)),
+          points: buildOrganicUnderlinePoints(startXPt, endXPt, yPt, underlineSeed),
         };
       }
       currentPage.lines.push(lineObj);
@@ -896,6 +1015,7 @@ export function layoutDocument(
     pageHeightPt,
     orientation,
     missingChars: Array.from(missingSet),
+    skippedUnsupportedChars: Array.from(skippedUnsupportedSet),
     totalGlyphs,
     paperLineSpacingPt,
   };
@@ -906,6 +1026,7 @@ export interface OverlayBoxLayoutResult {
   lineCount: number;
   overflowed: boolean;
   missingChars: string[];
+  skippedUnsupportedChars?: string[];
 }
 
 export const OVERLAY_BOX_PADDING_X_PT = 6;
@@ -924,7 +1045,7 @@ export function layoutOverlayBox(
   toneHeightOffset: number = DEFAULT_WRITER_SETTINGS.toneHeightOffset ?? 0
 ): OverlayBoxLayoutResult {
   if (!box.text || box.text.trim().length === 0) {
-    return { glyphs: [], lineCount: 0, overflowed: false, missingChars: [] };
+    return { glyphs: [], lineCount: 0, overflowed: false, missingChars: [], skippedUnsupportedChars: [] };
   }
 
   // Derive deterministic per-box seed so editing one box never jitters unrelated boxes
@@ -936,10 +1057,11 @@ export function layoutOverlayBox(
   const picker = new VariationPicker();
   const slantTracker = new SlantMomentumTracker();
   const missingSet = new Set<string>();
+  const skippedUnsupportedSet = new Set<string>();
   const kerningEnabled =
     humanizerSettings.opticalKerning ?? DEFAULT_HUMANIZER_SETTINGS.opticalKerning ?? true;
   const microMorphPercent =
-    humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 35;
+    humanizerSettings.microMorph ?? DEFAULT_HUMANIZER_SETTINGS.microMorph ?? 55;
   const letterSpacingRatio = letterSpacing / 100;
   const toneHeightOffsetRatio = toneHeightOffset / 100;
 
@@ -954,7 +1076,8 @@ export function layoutOverlayBox(
   const maxBaselinePt = box.yPt + box.heightPt - OVERLAY_BOX_PADDING_BOTTOM_PT;
   const maxLeftShiftPt = Math.min(2.5, Math.max(0, OVERLAY_BOX_PADDING_X_PT - 2));
 
-  const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
+  const metricsGetter = (ch: string) =>
+    getMetricsForChar(profile, ch, missingSet, skippedUnsupportedSet);
   const measureCluster = (cluster: ThaiCluster) => {
     const isWhitespace = cluster.base === ' ' || cluster.base === '\t';
     const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
@@ -1001,14 +1124,14 @@ export function layoutOverlayBox(
         naturalWrap: true,
         lineMaxWidthFn,
         minBreakGapPt: 28,
-        maxSqueezeRatio: 0.94,
+        maxSqueezeRatio: 0.90,
         xHeightPt,
       }
     );
 
     for (const wrapped of wrappedLines) {
       const { clusters, advanceScale } = wrapped;
-      const lineAdvanceScale = clamp(advanceScale, 0.94, 1.0);
+      const lineAdvanceScale = clamp(advanceScale, 0.90, 1.0);
       slantTracker.decayLineBreak();
       lineCount += 1;
       const isLineOverflow = currentBaselinePt > maxBaselinePt + 1;
@@ -1040,6 +1163,11 @@ export function layoutOverlayBox(
           continue;
         }
 
+        if (!isRenderableInProfile(cluster.base, profile)) {
+          skippedUnsupportedSet.add(cluster.base);
+          continue;
+        }
+
         const xRatio = clamp((cursorXPt - lineStartXPt) / innerWidthPt, 0, 1);
         const driftPt =
           computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
@@ -1066,6 +1194,10 @@ export function layoutOverlayBox(
           ...cluster.extraMarks,
         ]) {
           if (mChar && !chosenMarks.has(mChar)) {
+            if (!isRenderableInProfile(mChar, profile)) {
+              skippedUnsupportedSet.add(mChar);
+              continue;
+            }
             chosenMarks.set(mChar, resolveVariationForChar(mChar, profile, picker, rng));
           }
         }
@@ -1097,7 +1229,10 @@ export function layoutOverlayBox(
           glyphBaselinePt,
           xHeightPt,
           penWidthPt,
-          jitter.sizeScale,
+          jitter.scaleX,
+          jitter.scaleY,
+          jitter.shearX,
+          jitter.strokeWidthScale,
           jitter.rotationDeg,
           'base',
           box.penPreset,
@@ -1111,6 +1246,10 @@ export function layoutOverlayBox(
           baselineYPt: glyphBaselinePt,
           rotationDeg: jitter.rotationDeg,
           sizeScale: jitter.sizeScale,
+          scaleX: jitter.scaleX,
+          scaleY: jitter.scaleY,
+          shearX: jitter.shearX,
+          strokeWidthScale: jitter.strokeWidthScale,
           variationIndex: baseResolved.variationIndex,
           isFallback: baseResolved.isFallback,
           svgPaths: baseBuilt.svgPaths,
@@ -1120,6 +1259,10 @@ export function layoutOverlayBox(
         });
 
         for (const mark of shaped.marks) {
+          if (!isRenderableInProfile(mark.char, profile)) {
+            skippedUnsupportedSet.add(mark.char);
+            continue;
+          }
           const markResolved =
             chosenMarks.get(mark.char) ?? resolveVariationForChar(mark.char, profile, picker, rng);
           const markMorphSeed = Math.floor(rng() * 0xffffffff);
@@ -1133,7 +1276,10 @@ export function layoutOverlayBox(
             markBaselinePt,
             xHeightPt,
             penWidthPt,
-            jitter.sizeScale,
+            jitter.scaleX,
+            jitter.scaleY,
+            jitter.shearX * 0.65,
+            jitter.strokeWidthScale,
             markTilt,
             mark.role,
             box.penPreset,
@@ -1146,6 +1292,10 @@ export function layoutOverlayBox(
             baselineYPt: markBaselinePt,
             rotationDeg: markTilt,
             sizeScale: jitter.sizeScale,
+            scaleX: jitter.scaleX,
+            scaleY: jitter.scaleY,
+            shearX: jitter.shearX * 0.65,
+            strokeWidthScale: jitter.strokeWidthScale,
             variationIndex: markResolved.variationIndex,
             isFallback: markResolved.isFallback,
             svgPaths: markBuilt.svgPaths,
@@ -1178,6 +1328,7 @@ export function layoutOverlayBox(
     lineCount,
     overflowed,
     missingChars: Array.from(missingSet),
+    skippedUnsupportedChars: Array.from(skippedUnsupportedSet),
   };
 }
 

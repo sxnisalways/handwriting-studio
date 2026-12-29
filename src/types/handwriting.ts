@@ -123,7 +123,7 @@ export interface HumanizerSettings {
   tiltJitter: number; // 0..5 (deg)
   spacingJitter: number; // 0..12 (%)
   baselineDrift: number; // 0..100 (%)
-  microMorph?: number; // 0..100, default 35
+  microMorph?: number; // 0..100, default 55
   slantMomentum?: number; // 0..100, default 55
   marginDrift?: number; // 0..100, default 8
   opticalKerning?: boolean; // default true
@@ -151,11 +151,11 @@ export const INK_PRESETS: InkPreset[] = [
 
 export const DEFAULT_HUMANIZER_SETTINGS: HumanizerSettings = {
   seed: 20260418,
-  sizeJitter: 4,
-  tiltJitter: 2,
+  sizeJitter: 6,
+  tiltJitter: 3,
   spacingJitter: 6,
   baselineDrift: 8,
-  microMorph: 35,
+  microMorph: 55,
   slantMomentum: 55,
   marginDrift: 8,
   opticalKerning: true,

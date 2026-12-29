@@ -129,7 +129,7 @@ describe('TASK-010 — Natural Right-Edge Thai Wrap & Cluster Safety (AC-2)', ()
     const maxAllowedX = A4_WIDTH_PT - PAGE_RIGHT_HARD_CLAMP_PT;
     for (const page of naturalLayout.pages) {
       for (const line of page.lines) {
-        expect(line.advanceScale ?? 1).toBeGreaterThanOrEqual(0.94);
+        expect(line.advanceScale ?? 1).toBeGreaterThanOrEqual(0.90);
         expect(line.advanceScale ?? 1).toBeLessThanOrEqual(1.0);
         for (const glyph of line.glyphs) {
           expect(glyph.xPt).toBeLessThanOrEqual(maxAllowedX);

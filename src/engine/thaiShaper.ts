@@ -23,9 +23,13 @@ const THAI_CONSONANTS_SET = new Set(THAI_CONSONANTS);
 export const OPENING_KERNING_CHARS = new Set(['(', '"']);
 export const CLOSING_PUNCT_KERNING_CHARS = new Set(['.', ',', '!', '?', ')']);
 
+export const SYLLABLE_CLOSING_VOWELS = new Set(['ะ', 'า', 'ิ', 'ี', 'ึ', 'ื', 'ุ', 'ู', 'ำ']);
+const FOLLOWING_NO_LINE_START = new Set(['ะ', 'า', 'ำ', 'ๆ']);
+
 /**
- * Scrubs invisible Unicode characters and stray control characters that would
- * otherwise render as tofu boxes (▯) when text is pasted from web/chat sources.
+ * Scrubs invisible Unicode characters, PUA/replacement/variation-selector glyphs,
+ * and stray control characters that would otherwise render as tofu boxes (▯),
+ * and normalizes common AI-chat typographic punctuation into trainable pack chars.
  * Preserves \n, \t, Thai/English text, punctuation, and printable symbols.
  */
 export function sanitizeInputText(text: string): string {
@@ -33,7 +37,15 @@ export function sanitizeInputText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
     .replace(/[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g, ' ')
-    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u009F]/g, '');
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/\u2026/g, '...')
+    .replace(/[\u2012\u2013\u2014\u2212]/g, '-')
+    .replace(/[\u2022\u25AA\u25AB\u2023\u25E6]/g, '-')
+    .replace(
+      /[\u200B\u200C\u200D\u2060\uFEFF\u00AD\uE000-\uF8FF\uFE00-\uFE0F\uFFFC\uFFFD\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u009F\u{F0000}-\u{10FFFF}]/gu,
+      ''
+    );
 }
 
 /**
@@ -362,6 +374,82 @@ export function shapeCluster(
   };
 }
 
+const INSEPARABLE_RA_PREV_RE = /[กขคฆตถทธบปผพภสศษห]$/;
+const SINGLE_ONSET_LA_PREV_RE = /^[กขคตบปผพสห]$/;
+
+function mergeInseparableThaiSegments(rawSegments: string[]): string[] {
+  const merged: string[] = [];
+  for (let i = 0; i < rawSegments.length; i++) {
+    const seg = rawSegments[i];
+    const prev = merged.length > 0 ? merged[merged.length - 1] : '';
+    const shouldMergeRa =
+      prev.length > 0 &&
+      seg.startsWith('ระ') &&
+      INSEPARABLE_RA_PREV_RE.test(prev);
+    const shouldMergeLa =
+      prev.length > 0 &&
+      seg.startsWith('ละ') &&
+      SINGLE_ONSET_LA_PREV_RE.test(prev);
+
+    if (shouldMergeRa || shouldMergeLa) {
+      merged[merged.length - 1] = prev + seg;
+    } else {
+      merged.push(seg);
+    }
+  }
+  return merged;
+}
+
+function clusterHasSyllableClosingVowel(cluster: ThaiCluster): boolean {
+  if (SYLLABLE_CLOSING_VOWELS.has(cluster.base)) return true;
+  if (cluster.upperVowel && SYLLABLE_CLOSING_VOWELS.has(cluster.upperVowel)) return true;
+  if (cluster.lowerVowel && SYLLABLE_CLOSING_VOWELS.has(cluster.lowerVowel)) return true;
+  if (cluster.fromSaraAm || cluster.followingVowel === SARA_AA) return true;
+  return false;
+}
+
+/**
+ * Checks whether splitting `clusters` into `[0..splitIdx-1]` and `[splitIdx..]`
+ * occurs at a Thai syllable-safe boundary (min 3 clusters per side, never cutting
+ * mid-syllable or isolating combining marks / inseparable ร-ล + ะ onsets).
+ */
+export function isThaiSyllableSafeBoundary(clusters: ThaiCluster[], splitIdx: number): boolean {
+  if (clusters.length < 6 || splitIdx < 3 || clusters.length - splitIdx < 3) {
+    return false;
+  }
+
+  const prev = clusters[splitIdx - 1];
+  const next = clusters[splitIdx];
+  const afterNext = splitIdx + 1 < clusters.length ? clusters[splitIdx + 1] : undefined;
+
+  // Never start the next line with a lone combining/tone mark or following vowel
+  if (
+    LOWER_VOWELS.has(next.base) ||
+    UPPER_VOWELS.has(next.base) ||
+    TONE_AND_TOP_MARKS.has(next.base) ||
+    FOLLOWING_NO_LINE_START.has(next.base)
+  ) {
+    return false;
+  }
+
+  // Never split right before an inseparable consonant-vowel ร/ล + ะ onset (e.g. ก|ระ)
+  if ((next.base === 'ร' || next.base === 'ล') && afterNext?.base === 'ะ') {
+    return false;
+  }
+
+  // Rule A: immediately before a Thai leading vowel (เ แ โ ใ ไ)
+  if (THAI_LEADING_VOWELS.has(next.base)) {
+    return true;
+  }
+
+  // Rule B: immediately after a cluster carrying a syllable-closing vowel (ะ า ิ ี ึ ื ุ ู ำ)
+  if (clusterHasSyllableClosingVowel(prev)) {
+    return true;
+  }
+
+  return false;
+}
+
 export function segmentThaiWords(text: string): string[] {
   if (!text) return [];
 
@@ -371,7 +459,7 @@ export function segmentThaiWords(text: string): string[] {
     for (const part of segmenter.segment(text)) {
       segments.push(part.segment);
     }
-    return segments;
+    return mergeInseparableThaiSegments(segments);
   }
 
   // Safe fallback when Intl.Segmenter is unavailable
@@ -433,7 +521,7 @@ export function wrapParagraphClustersWithMeta(
   }
 
   const naturalWrap = options?.naturalWrap ?? false;
-  const maxSqueezeRatio = Math.max(0.85, Math.min(1, options?.maxSqueezeRatio ?? 0.94));
+  const maxSqueezeRatio = Math.max(0.85, Math.min(1, options?.maxSqueezeRatio ?? 0.90));
   const minBreakGapPt = options?.minBreakGapPt ?? 28;
   const xHeightPt = Math.max(1, options?.xHeightPt ?? 10.8);
   const minBreakGapXHeight = minBreakGapPt / xHeightPt;
@@ -483,7 +571,7 @@ export function wrapParagraphClustersWithMeta(
     }
     cursorOffset = localOff;
 
-    // Queue allows grapheme-cluster-safe split tails to flow onto the next line seamlessly
+    // Queue allows syllable-safe split tails to flow onto the next line seamlessly
     let pendingClusters = wordClusters;
     let pendingOffsets = wordOffsets;
 
@@ -511,12 +599,12 @@ export function wrapParagraphClustersWithMeta(
         break;
       }
 
-      // Natural right-edge wrapping: 1) Micro-squeeze fit, 2) Grapheme-cluster-safe break
+      // Natural right-edge wrapping: 1) Micro-squeeze fit, 2) Syllable-safe Thai break
       if (naturalWrap && !isWhitespace && currentLine.length > 0) {
         const neededTotal = currentWidth + joinKern + wordWidth;
         const ratio = neededTotal > 0 ? lineMaxWidth / neededTotal : 1;
 
-        // 1. Micro-squeeze fit (first try): keep whole word if advance scale stays >= 0.94
+        // 1. Micro-squeeze fit (first try): keep whole word if advance scale stays >= maxSqueezeRatio (0.90)
         if (ratio >= maxSqueezeRatio && ratio < 1) {
           currentLine.push(...pendingClusters);
           currentOffsets.push(...pendingOffsets);
@@ -526,20 +614,23 @@ export function wrapParagraphClustersWithMeta(
           break;
         }
 
-        // 2. Grapheme-cluster-safe break (second try): split word if trailing gap >= minBreakGapPt and word >= 4 clusters
+        // 2. Syllable-safe Thai break (second try): require trailing gap >= minBreakGapPt and >= 6 clusters (min 3/3)
         const remainingGap = lineMaxWidth - currentWidth;
-        if (remainingGap >= minBreakGapXHeight && pendingClusters.length >= 4) {
+        if (remainingGap >= minBreakGapXHeight && pendingClusters.length >= 6) {
           let running = currentWidth + joinKern;
           let bestSplitIdx = -1;
-          // Ensure at least 2 clusters stay on current line and at least 2 carry over
-          for (let i = 0; i <= pendingClusters.length - 3; i++) {
+          for (let i = 0; i <= pendingClusters.length - 4; i++) {
             running += clusterWidths[i];
             const count = i + 1;
-            if (running <= lineMaxWidth && count >= 2) {
+            if (
+              running <= lineMaxWidth &&
+              count >= 3 &&
+              isThaiSyllableSafeBoundary(pendingClusters, count)
+            ) {
               bestSplitIdx = count;
             }
           }
-          if (bestSplitIdx >= 2 && pendingClusters.length - bestSplitIdx >= 2) {
+          if (bestSplitIdx >= 3 && pendingClusters.length - bestSplitIdx >= 3) {
             currentLine.push(...pendingClusters.slice(0, bestSplitIdx));
             currentOffsets.push(...pendingOffsets.slice(0, bestSplitIdx));
             currentWidth = lineMaxWidth;

@@ -1,5 +1,6 @@
 import getStroke from 'perfect-freehand';
 import {
+  ALL_PACK_CHARS,
   COMBINING_MARKS,
   NARROW_PUNCTUATION,
   NIKHAHIT,
@@ -345,6 +346,16 @@ const NIKHAHIT_FALLBACK_STROKES: StrokePoint[][] = [
   makeCircleStroke(0.18, -1.26, 0.085, 0.085, 10),
 ];
 
+const ALL_PACK_CHARS_SET = new Set(ALL_PACK_CHARS);
+
+export function hasCleanStrokeFallback(char: string): boolean {
+  return char === NIKHAHIT || COMBINING_MARKS.has(char);
+}
+
+export function isKnownPackChar(char: string): boolean {
+  return ALL_PACK_CHARS_SET.has(char) || hasCleanStrokeFallback(char);
+}
+
 export function getFallbackGlyphVariation(char: string): GlyphVariation {
   if (char === NIKHAHIT) {
     return createGlyphVariationFromNormalized(
@@ -365,7 +376,19 @@ export function getFallbackGlyphVariation(char: string): GlyphVariation {
     return createGlyphVariationFromNormalized(char, 0, [stroke], `fallback-${char}`);
   }
 
-  // Deterministic faint box with subtle diagonal so untrained characters remain readable & non-blocking
+  // Never draw tofu rectangle/cross fallback glyphs for unsupported symbols or emoji
+  if (!ALL_PACK_CHARS_SET.has(char)) {
+    return {
+      id: `skip-${char}`,
+      slotIndex: 0,
+      strokes: [],
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+      advanceWidth: 0,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  // Keep existing faint placeholder fallback untouched for known untrained pack characters
   const code = char.codePointAt(0) ?? 0;
   const w = NARROW_PUNCTUATION.has(char) ? 0.22 : 0.48;
   const top = -0.82;

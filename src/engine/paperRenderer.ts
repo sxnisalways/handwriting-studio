@@ -17,17 +17,37 @@ export function drawHeadingUnderlineOnCanvas(
   ctx: CanvasRenderingContext2D,
   underline: LayoutLineUnderline
 ): void {
-  const { startXPt, endXPt, yPt, color, thicknessPt } = underline;
-  const midX = (startXPt + endXPt) * 0.5;
+  const { startXPt, endXPt, yPt, color, thicknessPt, points } = underline;
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = thicknessPt;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.moveTo(startXPt, yPt);
-  // Subtle natural hand-drawn arc matching GoodNotes study notes
-  ctx.quadraticCurveTo(midX, yPt - 0.65, endXPt, yPt + 0.35);
+  if (points && points.length >= 2) {
+    ctx.moveTo(points[0].xPt, points[0].yPt);
+    if (typeof ctx.lineTo === 'function') {
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].xPt, points[i].yPt);
+      }
+    } else {
+      // Exact straight polyline segments for minimal mock contexts lacking lineTo
+      for (let i = 1; i < points.length; i++) {
+        const p0 = points[i - 1];
+        const p1 = points[i];
+        ctx.quadraticCurveTo(
+          (p0.xPt + p1.xPt) * 0.5,
+          (p0.yPt + p1.yPt) * 0.5,
+          p1.xPt,
+          p1.yPt
+        );
+      }
+    }
+  } else {
+    const midX = (startXPt + endXPt) * 0.5;
+    ctx.moveTo(startXPt, yPt);
+    ctx.quadraticCurveTo(midX, yPt - 0.65, endXPt, yPt + 0.35);
+  }
   ctx.stroke();
   ctx.restore();
 }

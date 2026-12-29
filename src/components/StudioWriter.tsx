@@ -726,6 +726,36 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   </div>
                 </div>
               )}
+
+              {layout.skippedUnsupportedChars && layout.skippedUnsupportedChars.length > 0 && (
+                <div
+                  data-testid="skipped-chars-notice"
+                  role="status"
+                  className="mt-2 rounded-xl border border-amber-300 bg-amber-50/90 p-2.5 text-xs text-amber-900"
+                >
+                  <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                    <span>
+                      ข้ามสัญลักษณ์ที่ไม่รองรับ ({layout.skippedUnsupportedChars.length} ตัว) เพื่อไม่ให้แสดงกล่อง ▯ บนกระดาษ
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {layout.skippedUnsupportedChars.slice(0, 24).map((ch) => (
+                      <span
+                        key={ch}
+                        className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 font-medium"
+                      >
+                        {ch}
+                      </span>
+                    ))}
+                    {layout.skippedUnsupportedChars.length > 24 && (
+                      <span className="self-center text-amber-700">
+                        +{layout.skippedUnsupportedChars.length - 24} ตัว
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Paper & Pen Settings */}
@@ -1016,12 +1046,12 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
               </label>
             </div>
 
-            {/* Humanizer v2 Controls */}
+            {/* Humanizer v3 Controls */}
             <div className="space-y-3 rounded-2xl border border-[#E2DCD0] bg-white p-4 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-bold text-[#1F2430]">
-                    ความธรรมชาติลายมือ (Humanizer v2)
+                    ความธรรมชาติลายมือ (Humanizer v3)
                   </h3>
                   <p className="text-[11px] text-[#5C6472]">Seed: #{humanizerSettings.seed}</p>
                 </div>
@@ -1171,7 +1201,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
 
               <div className="space-y-3 border-t border-[#ECE7DC] pt-3">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-[#5C6472]">
-                  Stylus Realism (Humanizer v2)
+                  Stylus Realism (Humanizer v3)
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1179,7 +1209,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                     <div className="flex justify-between gap-2 font-medium">
                       <span className="truncate">ปรับรูปเส้น (Micro-Morph)</span>
                       <span className="shrink-0 text-[#1A3C8B]">
-                        {humanizerSettings.microMorph ?? 35}%
+                        {humanizerSettings.microMorph ?? 55}%
                       </span>
                     </div>
                     <input
@@ -1188,7 +1218,7 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                       min={0}
                       max={100}
                       step={5}
-                      value={humanizerSettings.microMorph ?? 35}
+                      value={humanizerSettings.microMorph ?? 55}
                       onChange={(e) =>
                         setHumanizerSettings((prev) => ({
                           ...prev,
