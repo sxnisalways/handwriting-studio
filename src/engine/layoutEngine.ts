@@ -43,9 +43,10 @@ export const A4_HEIGHT_PT = 841.89;
 export const PAGE_MARGIN_TOP_PT = 64;
 export const PAGE_MARGIN_BOTTOM_PT = 56;
 export const PAGE_MARGIN_LEFT_PT = 52;
+export const PAGE_MARGIN_LEFT_NATURAL_PT = 36;
 export const PAGE_MARGIN_RIGHT_PT = 48;
-export const PAGE_MARGIN_RIGHT_NATURAL_PT = 30;
-export const PAGE_RIGHT_HARD_CLAMP_PT = 18;
+export const PAGE_MARGIN_RIGHT_NATURAL_PT = 18;
+export const PAGE_RIGHT_HARD_CLAMP_PT = 12;
 export const GRID_CELL_SIZE_PT = 18;
 export const DOT_GRID_SPACING_PT = 18;
 export const CORNELL_CUE_WIDTH_PT = 132;
@@ -60,7 +61,7 @@ export const HEADING_UNDERLINE_COLOR = '#C62828';
 /**
  * Deterministic per-line right-edge jitter in PDF points, seeded from
  * humanizer.seed + pageIndex * 1000 + lineIndex.
- * - Paper mode: organic [-6 pt, +12 pt]
+ * - Paper mode: tight organic [-2 pt, +8 pt]
  * - Overlay mode: strictly <= 0 pt ([-6 pt, 0 pt]) so text never overflows the box
  */
 export function computeLineRightEdgeJitterPt(
@@ -77,7 +78,7 @@ export function computeLineRightEdgeJitterPt(
   if (mode === 'overlay') {
     return Number((-6 * t).toFixed(2));
   }
-  return Number((-6 + 18 * t).toFixed(2));
+  return Number((-2 + 10 * t).toFixed(2));
 }
 
 export function getPageDimensionsPt(orientation: PageOrientation = 'portrait'): {
@@ -634,7 +635,11 @@ export function layoutDocument(
   const isCornell = writerSettings.paperTemplate === 'cornell';
   const naturalWrap = writerSettings.naturalWrap !== false;
   const effectiveRightMarginPt = naturalWrap ? PAGE_MARGIN_RIGHT_NATURAL_PT : PAGE_MARGIN_RIGHT_PT;
-  const bodyMarginLeftPt = isCornell ? CORNELL_BODY_MARGIN_LEFT_PT : PAGE_MARGIN_LEFT_PT;
+  const bodyMarginLeftPt = isCornell
+    ? CORNELL_BODY_MARGIN_LEFT_PT
+    : naturalWrap
+      ? PAGE_MARGIN_LEFT_NATURAL_PT
+      : PAGE_MARGIN_LEFT_PT;
   const contentWidthPt = Math.max(120, pageWidthPt - bodyMarginLeftPt - effectiveRightMarginPt);
   const hardRightLimitPt = pageWidthPt - PAGE_RIGHT_HARD_CLAMP_PT;
 
@@ -741,7 +746,7 @@ export function layoutDocument(
         naturalWrap,
         'paper'
       );
-      // Reserve small safety margin for left margin drift so glyphs stay strictly <= pageWidth - 18 pt
+      // Reserve small safety margin for left margin drift so glyphs stay strictly <= pageWidth - 12 pt
       const maxAllowablePt = Math.max(80, hardRightLimitPt - bodyMarginLeftPt - 4);
       const targetWidthPt = clamp(baseLineMaxWidthPt + jitterPt, 80, maxAllowablePt);
       return targetWidthPt / lineXHeightPt;
@@ -755,7 +760,7 @@ export function layoutDocument(
       {
         naturalWrap,
         lineMaxWidthFn,
-        minBreakGapPt: 28,
+        minBreakGapPt: 16,
         maxSqueezeRatio: 0.90,
         xHeightPt: lineXHeightPt,
       }
@@ -763,7 +768,7 @@ export function layoutDocument(
 
     for (const wrapped of wrappedLines) {
       const { clusters, clusterOffsets, advanceScale } = wrapped;
-      const lineAdvanceScale = clamp(advanceScale, 0.90, 1.0);
+      const lineAdvanceScale = clamp(advanceScale, 0.88, 1.0);
       const sourceStart = currentParagraphStart + headingPrefixLen + wrapped.sourceStart;
       const sourceEnd = currentParagraphStart + headingPrefixLen + wrapped.sourceEnd;
       const sourceText = sanitizedText.slice(sourceStart, sourceEnd);
@@ -1123,7 +1128,7 @@ export function layoutOverlayBox(
       {
         naturalWrap: true,
         lineMaxWidthFn,
-        minBreakGapPt: 28,
+        minBreakGapPt: 16,
         maxSqueezeRatio: 0.90,
         xHeightPt,
       }
@@ -1131,7 +1136,7 @@ export function layoutOverlayBox(
 
     for (const wrapped of wrappedLines) {
       const { clusters, advanceScale } = wrapped;
-      const lineAdvanceScale = clamp(advanceScale, 0.90, 1.0);
+      const lineAdvanceScale = clamp(advanceScale, 0.88, 1.0);
       slantTracker.decayLineBreak();
       lineCount += 1;
       const isLineOverflow = currentBaselinePt > maxBaselinePt + 1;

@@ -5,6 +5,11 @@ import {
 import { findLineAndCharAtPoint } from '../src/components/PagePreviewCanvas';
 import {
   A4_WIDTH_PT,
+  CORNELL_BODY_MARGIN_LEFT_PT,
+  PAGE_MARGIN_LEFT_NATURAL_PT,
+  PAGE_MARGIN_LEFT_PT,
+  PAGE_MARGIN_RIGHT_NATURAL_PT,
+  PAGE_MARGIN_RIGHT_PT,
   PAGE_RIGHT_HARD_CLAMP_PT,
   computeLineRightEdgeJitterPt,
   computeRuledLineYs,
@@ -125,24 +130,25 @@ describe('TASK-010 — Natural Right-Edge Thai Wrap & Cluster Safety (AC-2)', ()
     const roundedEdges = new Set(natBody.map((x) => Math.round(x)));
     expect(roundedEdges.size).toBeGreaterThan(1);
 
-    // Hard right clamp: every glyph stays inside pageWidth - 18 pt
+    // Hard right clamp: every glyph stays inside pageWidth - 12 pt
     const maxAllowedX = A4_WIDTH_PT - PAGE_RIGHT_HARD_CLAMP_PT;
     for (const page of naturalLayout.pages) {
-      for (const line of page.lines) {
-        expect(line.advanceScale ?? 1).toBeGreaterThanOrEqual(0.90);
+      page.lines.forEach((line, idx) => {
+        const isLastLine = idx === page.lines.length - 1;
+        expect(line.advanceScale ?? 1).toBeGreaterThanOrEqual(isLastLine ? 0.88 : 0.90);
         expect(line.advanceScale ?? 1).toBeLessThanOrEqual(1.0);
         for (const glyph of line.glyphs) {
           expect(glyph.xPt).toBeLessThanOrEqual(maxAllowedX);
         }
-      }
+      });
     }
   });
 
   it('produces deterministic per-line right-edge jitter within bounds for paper and overlay modes', () => {
     for (let i = 0; i < 50; i++) {
       const paperJitter = computeLineRightEdgeJitterPt(20260418, 0, i, true, 'paper');
-      expect(paperJitter).toBeGreaterThanOrEqual(-6);
-      expect(paperJitter).toBeLessThanOrEqual(12);
+      expect(paperJitter).toBeGreaterThanOrEqual(-2);
+      expect(paperJitter).toBeLessThanOrEqual(8);
 
       const overlayJitter = computeLineRightEdgeJitterPt(20260418, 0, i, true, 'overlay');
       expect(overlayJitter).toBeGreaterThanOrEqual(-6);
@@ -261,3 +267,90 @@ describe('TASK-010 — GoodNotes Line-Spacing Presets & Tap-to-Edit Mapping (AC-
     expect(validBoundaries.has(hit!.charIndex)).toBe(true);
   });
 });
+
+describe('TASK-012 — Closer-to-Edge Margins, 16 pt Break Gap & Anti-Orphan Pull (AC-1, AC-2)', () => {
+  it('uses 36/18 pt closer margins and 12 pt hard clamp when naturalWrap is true, while preserving Cornell & legacy 52/48 pt', () => {
+    expect(PAGE_MARGIN_LEFT_NATURAL_PT).toBe(36);
+    expect(PAGE_MARGIN_RIGHT_NATURAL_PT).toBe(18);
+    expect(PAGE_RIGHT_HARD_CLAMP_PT).toBe(12);
+    expect(PAGE_MARGIN_LEFT_PT).toBe(52);
+    expect(PAGE_MARGIN_RIGHT_PT).toBe(48);
+
+    const noDriftHumanizer = { ...DEFAULT_HUMANIZER_SETTINGS, marginDrift: 0 };
+
+    const natDoc = layoutDocument(
+      'ทดสอบระยะขอบกระดาษ',
+      profile,
+      { ...DEFAULT_WRITER_SETTINGS, paperTemplate: 'lined-cream', naturalWrap: true },
+      noDriftHumanizer
+    );
+    expect(natDoc.pages[0].lines[0].glyphs[0].xPt).toBeCloseTo(36, 1);
+
+    const legacyDoc = layoutDocument(
+      'ทดสอบระยะขอบกระดาษ',
+      profile,
+      { ...DEFAULT_WRITER_SETTINGS, paperTemplate: 'lined-cream', naturalWrap: false },
+      noDriftHumanizer
+    );
+    expect(legacyDoc.pages[0].lines[0].glyphs[0].xPt).toBeCloseTo(52, 1);
+
+    const cornellDoc = layoutDocument(
+      'ทดสอบระยะขอบคอร์เนล',
+      profile,
+      { ...DEFAULT_WRITER_SETTINGS, paperTemplate: 'cornell', naturalWrap: true },
+      noDriftHumanizer
+    );
+    expect(cornellDoc.pages[0].lines[0].glyphs[0].xPt).toBeCloseTo(CORNELL_BODY_MARGIN_LEFT_PT, 1);
+  });
+
+  it('defaults minBreakGapPt to 16 pt so long Thai words break/fill closer to the right edge than 28 pt', () => {
+    const sample = 'การดำเนินงานกระทรวงอุตสาหกรรม';
+    // Fixed width where remaining gap after prefix falls between 16 pt and 28 pt (xHeightPt = 10.8 -> 1.48..2.59 xH)
+    const defaultWrapped = wrapParagraphClustersWithMeta(
+      sample,
+      12.4,
+      () => 1,
+      undefined,
+      { naturalWrap: true, maxSqueezeRatio: 0.99, xHeightPt: 10.8 }
+    );
+    const wideGapWrapped = wrapParagraphClustersWithMeta(
+      sample,
+      12.4,
+      () => 1,
+      undefined,
+      { naturalWrap: true, minBreakGapPt: 28, maxSqueezeRatio: 0.99, xHeightPt: 10.8 }
+    );
+    expect(defaultWrapped[0].clusters.length).toBeGreaterThanOrEqual(wideGapWrapped[0].clusters.length);
+  });
+
+  it('pulls a short orphan trailing line onto the previous line when advanceScale >= 0.88', () => {
+    // Line 1: 10 clusters ("กขคงจฉชซฌญ", width 10.0) + " " (1.0) + "ดีๆ" (2 clusters: "ดี" + "ๆ", width 2.0) = 13.0
+    // On maxWidth 11.5 -> requiredScale = 11.5/13.0 = 0.8846 >= 0.88
+    // maxSqueezeRatio = 0.95 prevents normal-line squeeze (0.8846 < 0.95), so only anti-orphan pull can merge it!
+    const text = 'กขคงจฉชซฌญ ดีๆ';
+    const wrapped = wrapParagraphClustersWithMeta(
+      text,
+      11.5,
+      () => 1,
+      undefined,
+      { naturalWrap: true, maxSqueezeRatio: 0.95, xHeightPt: 10.8 }
+    );
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped[0].advanceScale).toBeGreaterThanOrEqual(0.88);
+    expect(wrapped[0].advanceScale).toBeLessThan(0.95);
+    expect(wrapped[0].clusters.map((c) => c.raw).join('')).toBe(text);
+    expect(wrapped[0].sourceStart).toBe(0);
+    expect(wrapped[0].sourceEnd).toBe(text.length);
+
+    // Same setup with tighter maxWidth 10.0 -> requiredScale = 10.0/13.0 = 0.769 < 0.88 -> must NOT merge
+    const notMerged = wrapParagraphClustersWithMeta(
+      text,
+      10.0,
+      () => 1,
+      undefined,
+      { naturalWrap: true, maxSqueezeRatio: 0.95, xHeightPt: 10.8 }
+    );
+    expect(notMerged.length).toBeGreaterThanOrEqual(2);
+  });
+});
+

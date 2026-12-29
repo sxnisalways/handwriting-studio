@@ -522,7 +522,7 @@ export function wrapParagraphClustersWithMeta(
 
   const naturalWrap = options?.naturalWrap ?? false;
   const maxSqueezeRatio = Math.max(0.85, Math.min(1, options?.maxSqueezeRatio ?? 0.90));
-  const minBreakGapPt = options?.minBreakGapPt ?? 28;
+  const minBreakGapPt = options?.minBreakGapPt ?? 16;
   const xHeightPt = Math.max(1, options?.xHeightPt ?? 10.8);
   const minBreakGapXHeight = minBreakGapPt / xHeightPt;
 
@@ -677,6 +677,56 @@ export function wrapParagraphClustersWithMeta(
 
   if (currentLine.length > 0 || lines.length === 0) {
     flushLine();
+  }
+
+  // Anti-Orphan last-line pull: merge a tiny trailing stub onto the previous line if advanceScale >= 0.88
+  if (naturalWrap && lines.length >= 2) {
+    const prevLine = lines[lines.length - 2];
+    const lastLine = lines[lines.length - 1];
+    if (prevLine.clusters.length > 0 && lastLine.clusters.length > 0) {
+      const { totalWidth: lastLineWidth } = measureClusterSequence(
+        lastLine.clusters,
+        measureCluster,
+        getKerning
+      );
+      const lastLineText = lastLine.clusters.map((c) => c.raw).join('').trim();
+      const nonSpaceTokens = segmentThaiWords(lastLineText).filter((seg) => !/^\s+$/.test(seg));
+      const isTinyWidthStub = lastLineWidth <= lastLine.maxWidthXHeight * 0.2;
+      const isShortSingleTokenStub = nonSpaceTokens.length <= 1 && lastLine.clusters.length <= 6;
+
+      if (isTinyWidthStub || isShortSingleTokenStub) {
+        const gapText = paragraph.slice(prevLine.sourceEnd, lastLine.sourceStart);
+        const bridgeClusters =
+          gapText.length > 0 && /^\s+$/.test(gapText) ? clusterThaiText(gapText) : [];
+        const bridgeOffsets: Array<{ start: number; end: number }> = [];
+        let bridgeOff = prevLine.sourceEnd;
+        for (const bc of bridgeClusters) {
+          bridgeOffsets.push({ start: bridgeOff, end: bridgeOff + bc.raw.length });
+          bridgeOff += bc.raw.length;
+        }
+
+        const mergedClusters = [...prevLine.clusters, ...bridgeClusters, ...lastLine.clusters];
+        const mergedOffsets = [
+          ...prevLine.clusterOffsets,
+          ...bridgeOffsets,
+          ...lastLine.clusterOffsets,
+        ];
+        const { totalWidth: mergedWidth } = measureClusterSequence(
+          mergedClusters,
+          measureCluster,
+          getKerning
+        );
+        const requiredScale = mergedWidth > 0 ? prevLine.maxWidthXHeight / mergedWidth : 1;
+        if (requiredScale >= 0.88) {
+          prevLine.clusters = mergedClusters;
+          prevLine.clusterOffsets = mergedOffsets;
+          prevLine.advanceScale = Math.max(0.88, Math.min(1, Number(requiredScale.toFixed(4))));
+          prevLine.sourceStart = mergedOffsets[0].start;
+          prevLine.sourceEnd = mergedOffsets[mergedOffsets.length - 1].end;
+          lines.pop();
+        }
+      }
+    }
   }
 
   return lines;
