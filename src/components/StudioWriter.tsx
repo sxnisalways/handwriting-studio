@@ -9,6 +9,7 @@ import {
   FilePlus2,
   FileText,
   FileUp,
+  ImageDown,
   Plus,
   ScanText,
   Shuffle,
@@ -32,6 +33,12 @@ import {
   generateSampleWorksheetPdf,
   shareOrDownloadPdf,
 } from '../engine/pdfExporter';
+import {
+  copyPngBlobToClipboard,
+  renderLayoutPageToTransparentPngBlob,
+  shareOrDownloadPng,
+  splitTextIntoBlocks,
+} from '../engine/pngExporter';
 import { loadPdfDocument } from '../engine/pdfRenderer';
 import {
   DEFAULT_HUMANIZER_SETTINGS,
@@ -87,6 +94,8 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
   const [currentPageIdx, setCurrentPageIdx] = useState<number>(0);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [exportStatus, setExportStatus] = useState<string>('');
+  const [isExportingSticker, setIsExportingSticker] = useState<boolean>(false);
+  const [stickerStatus, setStickerStatus] = useState<string>('');
   const [showOcrPanel, setShowOcrPanel] = useState<boolean>(false);
 
   // PDF Overlay mode state (Phase 2)
@@ -112,6 +121,8 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
     () => layoutDocument(text, profile, writerSettings, humanizerSettings),
     [text, profile, writerSettings, humanizerSettings]
   );
+
+  const textBlocks = useMemo(() => splitTextIntoBlocks(text), [text]);
 
   const safePageIdx = Math.min(currentPageIdx, Math.max(0, layout.pageCount - 1));
   const activePage = layout.pages[safePageIdx] ?? layout.pages[0];
@@ -176,6 +187,102 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
       );
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleCopyPagePng = async () => {
+    if (!activePage) return;
+    setIsExportingSticker(true);
+    setStickerStatus('');
+    try {
+      const blob = await renderLayoutPageToTransparentPngBlob(activePage, writerSettings, 4);
+      const result = await copyPngBlobToClipboard(blob);
+      if (result === 'copied') {
+        setStickerStatus(
+          `คัดลอกสติกเกอร์หน้า ${safePageIdx + 1} (PNG โปร่งใส 4x) แล้ว — กด Paste ใน GoodNotes ได้เลย`
+        );
+      } else {
+        await shareOrDownloadPng(blob, `handwriting-page-${safePageIdx + 1}.png`);
+        setStickerStatus(
+          `เบราว์เซอร์ไม่รองรับคัดลอกรูป จึงบันทึกไฟล์หน้า ${safePageIdx + 1} (PNG โปร่งใส) แทนแล้ว`
+        );
+      }
+    } catch (err) {
+      setStickerStatus(
+        `สร้าง PNG โปร่งใสไม่สำเร็จ: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setIsExportingSticker(false);
+    }
+  };
+
+  const handleDownloadPagePng = async () => {
+    if (!activePage) return;
+    setIsExportingSticker(true);
+    setStickerStatus('');
+    try {
+      const blob = await renderLayoutPageToTransparentPngBlob(activePage, writerSettings, 4);
+      await shareOrDownloadPng(blob, `handwriting-page-${safePageIdx + 1}.png`);
+      const kb = (blob.size / 1024).toFixed(1);
+      setStickerStatus(`บันทึกสติกเกอร์หน้า ${safePageIdx + 1} (PNG โปร่งใส, ${kb} KB) สำเร็จ`);
+    } catch (err) {
+      setStickerStatus(
+        `บันทึก PNG โปร่งใสไม่สำเร็จ: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setIsExportingSticker(false);
+    }
+  };
+
+  const handleCopyBlockPng = async (blockText: string, idx: number) => {
+    setIsExportingSticker(true);
+    setStickerStatus('');
+    try {
+      const blockLayout = layoutDocument(blockText, profile, writerSettings, humanizerSettings);
+      const blob = await renderLayoutPageToTransparentPngBlob(
+        blockLayout.pages[0],
+        writerSettings,
+        4
+      );
+      const result = await copyPngBlobToClipboard(blob);
+      if (result === 'copied') {
+        setStickerStatus(
+          `คัดลอกบล็อกที่ ${idx + 1} (PNG โปร่งใส 4x) แล้ว — กด Paste ใน GoodNotes ได้เลย`
+        );
+      } else {
+        await shareOrDownloadPng(blob, `handwriting-block-${idx + 1}.png`);
+        setStickerStatus(
+          `เบราว์เซอร์ไม่รองรับคัดลอกรูป จึงบันทึกไฟล์บล็อกที่ ${idx + 1} (PNG โปร่งใส) แทนแล้ว`
+        );
+      }
+    } catch (err) {
+      setStickerStatus(
+        `สร้าง PNG บล็อกที่ ${idx + 1} ไม่สำเร็จ: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setIsExportingSticker(false);
+    }
+  };
+
+  const handleDownloadBlockPng = async (blockText: string, idx: number) => {
+    setIsExportingSticker(true);
+    setStickerStatus('');
+    try {
+      const blockLayout = layoutDocument(blockText, profile, writerSettings, humanizerSettings);
+      const blob = await renderLayoutPageToTransparentPngBlob(
+        blockLayout.pages[0],
+        writerSettings,
+        4
+      );
+      await shareOrDownloadPng(blob, `handwriting-block-${idx + 1}.png`);
+      const kb = (blob.size / 1024).toFixed(1);
+      setStickerStatus(`บันทึกบล็อกที่ ${idx + 1} (PNG โปร่งใส, ${kb} KB) สำเร็จ`);
+    } catch (err) {
+      setStickerStatus(
+        `บันทึก PNG บล็อกที่ ${idx + 1} ไม่สำเร็จ: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setIsExportingSticker(false);
     }
   };
 
@@ -453,6 +560,9 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
                   {layout.totalGlyphs} glyphs
                 </span>
               </div>
+              <p className="mt-1.5 text-[11px] leading-snug text-[#5C6472]">
+                เคล็ดลับ: ขึ้นต้นบรรทัดด้วย <code className="rounded bg-[#F1EDE4] px-1 font-semibold text-[#C62828]"># หัวข้อ</code> เพื่อสร้างหัวข้อตัวใหญ่ขีดเส้นแดงแบบ GoodNotes (เว้นบรรทัดว่างเพื่อแยกบล็อกสติกเกอร์)
+              </p>
 
               {layout.missingChars.length > 0 && (
                 <div
@@ -1037,6 +1147,118 @@ export const StudioWriter: React.FC<StudioWriterProps> = ({
 
             <div className="rounded-2xl border border-[#E2DCD0] bg-[#EAE5DA] p-3 shadow-inner sm:p-4">
               <PagePreviewCanvas page={activePage} writerSettings={writerSettings} />
+            </div>
+
+            {/* GoodNotes Transparent PNG Sticker / Block Bar */}
+            <div
+              data-testid="goodnotes-sticker-panel"
+              className="space-y-3 rounded-2xl border border-[#E2DCD0] bg-white p-3.5 shadow-sm sm:p-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-[#1F2430]">
+                    สติกเกอร์สำหรับ GoodNotes (PNG โปร่งใส)
+                  </h3>
+                  <p className="text-[11px] leading-snug text-[#5C6472]">
+                    ส่งออกเฉพาะหมึกลายมือพื้นหลังโปร่งใส (4x Ultra-Sharp, ตัดขอบพอดีหมึก) เพื่อวาง ย่อขยาย และลบได้อิสระใน GoodNotes
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="copy-page-png-btn"
+                  disabled={isExportingSticker || !activePage}
+                  onClick={() => void handleCopyPagePng()}
+                  className="touch-control inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1A3C8B] px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#153173] disabled:opacity-50"
+                >
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>คัดลอกหน้านี้ (PNG โปร่งใส)</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="download-page-png-btn"
+                  disabled={isExportingSticker || !activePage}
+                  onClick={() => void handleDownloadPagePng()}
+                  className="touch-control inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#1A3C8B]/30 bg-[#F4F7FC] px-3 py-2 text-xs font-semibold text-[#1A3C8B] transition hover:bg-[#E8EEF9] disabled:opacity-50"
+                >
+                  <ImageDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>บันทึกหน้านี้ (PNG โปร่งใส)</span>
+                </button>
+              </div>
+
+              {stickerStatus && (
+                <div
+                  role="status"
+                  data-testid="sticker-export-status"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold leading-snug text-emerald-900"
+                >
+                  {stickerStatus}
+                </div>
+              )}
+
+              <div className="space-y-2 border-t border-[#ECE7DC] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#1F2430]">
+                    แยกเป็นบล็อก (ตามย่อหน้า)
+                  </span>
+                  <span className="text-[11px] font-medium text-[#5C6472]">
+                    {textBlocks.length} บล็อก
+                  </span>
+                </div>
+
+                {textBlocks.length > 0 ? (
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                    {textBlocks.map((blockText, idx) => {
+                      const previewLine = blockText.split('\n')[0].trim();
+                      return (
+                        <div
+                          key={`${idx}-${previewLine.slice(0, 12)}`}
+                          data-testid={`sticker-block-item-${idx}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2DCD0] bg-[#FAF8F3] px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1 basis-[180px]">
+                            <div className="text-[11px] font-bold text-[#1A3C8B]">
+                              บล็อก {idx + 1}
+                            </div>
+                            <div className="truncate text-xs text-[#374151]">
+                              {previewLine}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`copy-block-png-btn-${idx}`}
+                              disabled={isExportingSticker}
+                              onClick={() => void handleCopyBlockPng(blockText, idx)}
+                              className="touch-control inline-flex items-center gap-1 rounded-lg border border-[#1A3C8B]/25 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1A3C8B] transition hover:bg-[#E8EEF9] disabled:opacity-50"
+                            >
+                              <Copy className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>คัดลอก PNG</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`download-block-png-btn-${idx}`}
+                              disabled={isExportingSticker}
+                              onClick={() => void handleDownloadBlockPng(blockText, idx)}
+                              className="touch-control inline-flex items-center gap-1 rounded-lg border border-[#D8D0C0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#1F2430] transition hover:bg-[#F1EDE4] disabled:opacity-50"
+                            >
+                              <ImageDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>บันทึก PNG</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-[#D8D0C0] bg-[#FAF8F3] px-3 py-2.5 text-center text-xs text-[#5C6472]">
+                    พิมพ์ข้อความและเว้นบรรทัดว่างเพื่อแยกเป็นบล็อกสติกเกอร์สำหรับ GoodNotes
+                  </p>
+                )}
+              </div>
             </div>
           </section>
         </div>

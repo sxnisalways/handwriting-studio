@@ -9,8 +9,28 @@ import {
   GRID_CELL_SIZE_PT,
   PAGE_MARGIN_LEFT_PT,
   getPaperPalette,
+  type LayoutLineUnderline,
   type LayoutPage,
 } from './layoutEngine';
+
+export function drawHeadingUnderlineOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  underline: LayoutLineUnderline
+): void {
+  const { startXPt, endXPt, yPt, color, thicknessPt } = underline;
+  const midX = (startXPt + endXPt) * 0.5;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = thicknessPt;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(startXPt, yPt);
+  // Subtle natural hand-drawn arc matching GoodNotes study notes
+  ctx.quadraticCurveTo(midX, yPt - 0.65, endXPt, yPt + 0.35);
+  ctx.stroke();
+  ctx.restore();
+}
 
 export function renderPageToCanvas(
   canvas: HTMLCanvasElement,
@@ -158,6 +178,9 @@ export function renderPageToCanvas(
         }
       }
       ctx.restore();
+    }
+    if (line.underline) {
+      drawHeadingUnderlineOnCanvas(ctx, line.underline);
     }
   }
 }

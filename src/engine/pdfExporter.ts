@@ -329,6 +329,19 @@ export async function exportLayoutToVectorPdf(
       { r: 0.58, g: 0.64, b: 0.72 },
       0.36
     );
+
+    // 7. Heading red underlines (#C62828)
+    for (const line of layoutPage.lines) {
+      if (!line.underline) continue;
+      const pdfY = pageHeightPt - line.underline.yPt;
+      page.drawLine({
+        start: { x: line.underline.startXPt, y: pdfY },
+        end: { x: line.underline.endXPt, y: pdfY },
+        thickness: line.underline.thicknessPt,
+        color: hexToRgb(pdfLib, line.underline.color),
+        lineCap: pdfLib.LineCapStyle.Round,
+      });
+    }
   }
 
   return pdfDoc.save({ useObjectStreams: true });

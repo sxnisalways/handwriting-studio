@@ -49,6 +49,9 @@ export const CORNELL_BODY_MARGIN_LEFT_PT = CORNELL_CUE_WIDTH_PT + 16; // 148 pt
 export const CORNELL_HEADER_Y_PT = 64;
 export const CORNELL_SUMMARY_HEIGHT_PT = 104;
 export const CONTENT_WIDTH_PT = A4_WIDTH_PT - PAGE_MARGIN_LEFT_PT - PAGE_MARGIN_RIGHT_PT;
+export const HEADING_SCALE = 1.16;
+export const HEADING_PEN_WIDTH_SCALE = 1.28;
+export const HEADING_UNDERLINE_COLOR = '#C62828';
 
 export function getPageDimensionsPt(orientation: PageOrientation = 'portrait'): {
   widthPt: number;
@@ -79,10 +82,20 @@ export interface RenderedGlyphPlacement {
   role: 'base' | 'lower' | 'upper' | 'tone' | 'following' | 'extra';
 }
 
+export interface LayoutLineUnderline {
+  startXPt: number;
+  endXPt: number;
+  yPt: number;
+  color: string;
+  thicknessPt: number;
+}
+
 export interface LayoutLine {
   lineIndex: number;
   baselineYPt: number;
   glyphs: RenderedGlyphPlacement[];
+  isHeading?: boolean;
+  underline?: LayoutLineUnderline;
 }
 
 export interface LayoutPage {
@@ -395,7 +408,6 @@ export function layoutDocument(
 
   // Visual x-height scales comfortably with writer fontSize (default 18 -> ~10.8pt x-height)
   const xHeightPt = Math.max(6, writerSettings.fontSize * 0.6);
-  const letterSpacingPt = letterSpacingRatio * xHeightPt;
   const penWidthPt = Math.max(0.6, writerSettings.penWidth * (writerSettings.fontSize / 16));
   const { ys: ruledLineYsPt, spacing: paperLineSpacingPt } = computeRuledLineYs(
     writerSettings.paperTemplate,
@@ -418,7 +430,6 @@ export function layoutDocument(
   const maxBaselinePt = isCornell
     ? pageHeightPt - CORNELL_SUMMARY_HEIGHT_PT - 8
     : pageHeightPt - PAGE_MARGIN_BOTTOM_PT;
-  const maxWidthXHeight = contentWidthPt / xHeightPt;
 
   const metricsGetter = (ch: string) => getMetricsForChar(profile, ch, missingSet);
   const measureCluster = (cluster: ThaiCluster) => {
@@ -466,7 +477,10 @@ export function layoutDocument(
   const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
 
   for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
-    const paragraph = paragraphs[pIdx];
+    const rawParagraph = paragraphs[pIdx];
+    const headingMatch = rawParagraph.match(/^\s*#+\s*(.*)$/);
+    const isHeading = Boolean(headingMatch);
+    const paragraph = headingMatch ? headingMatch[1] : rawParagraph;
 
     if (paragraph.trim().length === 0) {
       slantTracker.decayLineBreak();
@@ -474,9 +488,14 @@ export function layoutDocument(
       continue;
     }
 
+    const lineXHeightPt = isHeading ? xHeightPt * HEADING_SCALE : xHeightPt;
+    const linePenWidthPt = isHeading ? penWidthPt * HEADING_PEN_WIDTH_SCALE : penWidthPt;
+    const lineLetterSpacingPt = letterSpacingRatio * lineXHeightPt;
+    const lineMaxWidthXHeight = contentWidthPt / lineXHeightPt;
+
     const wrappedLines = wrapParagraphClusters(
       paragraph,
-      maxWidthXHeight,
+      lineMaxWidthXHeight,
       measureCluster,
       clusterKerning
     );
@@ -491,6 +510,7 @@ export function layoutDocument(
         : marginDrift.leftMarginOffsetPt;
       const lineStartXPt = bodyMarginLeftPt + safeLeftOffset;
       let cursorXPt = lineStartXPt;
+      let lastRenderedEndXPt = lineStartXPt;
       const placedGlyphs: RenderedGlyphPlacement[] = [];
 
       for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
@@ -498,7 +518,7 @@ export function layoutDocument(
         if (cluster.base === ' ' || cluster.base === '\t') {
           slantTracker.decaySpace();
           const jitter = computeGlyphJitter(rng, humanizerSettings);
-          const spaceAdv = (cluster.base === '\t' ? 1.4 : 0.44) * xHeightPt * jitter.spacingScale;
+          const spaceAdv = (cluster.base === '\t' ? 1.4 : 0.44) * lineXHeightPt * jitter.spacingScale;
           cursorXPt += spaceAdv;
           continue;
         }
@@ -506,7 +526,7 @@ export function layoutDocument(
         const xRatio = clamp((cursorXPt - lineStartXPt) / contentWidthPt, 0, 1);
         const driftPt =
           computeBaselineDrift(xRatio, linePhase, lineFreq, humanizerSettings.baselineDrift) *
-          xHeightPt;
+          lineXHeightPt;
         const slopePt = xRatio * marginDrift.lineSlopeEndPt;
         const glyphBaselinePt = currentBaselinePt + driftPt + slopePt;
 
@@ -547,8 +567,8 @@ export function layoutDocument(
           baseResolved.variation,
           cursorXPt,
           glyphBaselinePt,
-          xHeightPt,
-          penWidthPt,
+          lineXHeightPt,
+          linePenWidthPt,
           jitter.sizeScale,
           jitter.rotationDeg,
           'base',
@@ -562,7 +582,7 @@ export function layoutDocument(
           xPt: cursorXPt,
           baselineYPt: glyphBaselinePt,
           rotationDeg: jitter.rotationDeg,
-          sizeScale: jitter.sizeScale,
+          sizeScale: isHeading ? jitter.sizeScale * HEADING_SCALE : jitter.sizeScale,
           variationIndex: baseResolved.variationIndex,
           isFallback: baseResolved.isFallback,
           svgPaths: basePaths,
@@ -574,8 +594,8 @@ export function layoutDocument(
           const markResolved =
             chosenMarks.get(mark.char) ?? resolveVariationForChar(mark.char, profile, picker, rng);
           const markMorphSeed = Math.floor(rng() * 0xffffffff);
-          const markXPt = cursorXPt + mark.dx * xHeightPt;
-          const markBaselinePt = glyphBaselinePt + mark.dy * xHeightPt;
+          const markXPt = cursorXPt + mark.dx * lineXHeightPt;
+          const markBaselinePt = glyphBaselinePt + mark.dy * lineXHeightPt;
           const markTilt =
             mark.role === 'following'
               ? jitter.rotationDeg
@@ -584,8 +604,8 @@ export function layoutDocument(
             markResolved.variation,
             markXPt,
             markBaselinePt,
-            xHeightPt,
-            penWidthPt,
+            lineXHeightPt,
+            linePenWidthPt,
             jitter.sizeScale,
             markTilt,
             mark.role,
@@ -598,7 +618,7 @@ export function layoutDocument(
             xPt: markXPt,
             baselineYPt: markBaselinePt,
             rotationDeg: markTilt,
-            sizeScale: jitter.sizeScale,
+            sizeScale: isHeading ? jitter.sizeScale * HEADING_SCALE : jitter.sizeScale,
             variationIndex: markResolved.variationIndex,
             isFallback: markResolved.isFallback,
             svgPaths: markPaths,
@@ -610,22 +630,37 @@ export function layoutDocument(
         const isCombiningOnly = COMBINING_MARKS.has(cluster.base) && !cluster.followingVowel;
         const nextCluster = cIdx < clusters.length - 1 ? clusters[cIdx + 1] : undefined;
         const kernPt = nextCluster
-          ? getOpticalKerning(cluster.base, nextCluster.base, kerningEnabled) * xHeightPt
+          ? getOpticalKerning(cluster.base, nextCluster.base, kerningEnabled) * lineXHeightPt
           : 0;
+        const advanceWithoutSpacingPt = isCombiningOnly
+          ? 0
+          : Math.max(0.05 * lineXHeightPt, shaped.advanceWidth * lineXHeightPt * jitter.spacingScale);
         const advancePt = isCombiningOnly
           ? 0
           : Math.max(
-              0.05 * xHeightPt,
-              shaped.advanceWidth * xHeightPt * jitter.spacingScale + kernPt + letterSpacingPt
+              0.05 * lineXHeightPt,
+              advanceWithoutSpacingPt + kernPt + lineLetterSpacingPt
             );
+        lastRenderedEndXPt = Math.max(lastRenderedEndXPt, cursorXPt + advanceWithoutSpacingPt);
         cursorXPt += advancePt;
       }
 
-      currentPage.lines.push({
+      const lineObj: LayoutLine = {
         lineIndex: globalLineIndex,
         baselineYPt: currentBaselinePt,
         glyphs: placedGlyphs,
-      });
+      };
+      if (isHeading && placedGlyphs.length > 0) {
+        lineObj.isHeading = true;
+        lineObj.underline = {
+          startXPt: Number(lineStartXPt.toFixed(2)),
+          endXPt: Number(Math.max(lineStartXPt + lineXHeightPt * 0.5, lastRenderedEndXPt).toFixed(2)),
+          yPt: Number((currentBaselinePt + lineXHeightPt * 0.24).toFixed(2)),
+          color: HEADING_UNDERLINE_COLOR,
+          thicknessPt: Number(Math.max(1.2, linePenWidthPt * 0.95).toFixed(2)),
+        };
+      }
+      currentPage.lines.push(lineObj);
       advanceLine();
     }
   }
